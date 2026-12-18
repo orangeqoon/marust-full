@@ -1,5 +1,54 @@
 'use strict';
 
+function homeStreamKeyParams(id, key, server) {
+  var value = typeof key === 'string' ? key.trim() : '';
+  var url = typeof server === 'string' ? server.trim() : '';
+  if (!value || value.length > 300 || /[\r\n\u0000]/.test(value)) return { ok: false, error: 'key' };
+  var params = { id: id, key: value };
+  if (url) {
+    try {
+      // Chromium世代による非標準スキームのhost解釈差を避け、検証だけHTTPSで行う。
+      if (!/^rtmps?:\/\/[^/]/i.test(url) || /\\/.test(url)) return { ok: false, error: 'server' };
+      var parsed = new URL(url.replace(/^rtmps?:/i, 'https:'));
+      if (url.length > 300 || /[\s\u0000]/.test(url) || !parsed.hostname || parsed.hash
+          || parsed.protocol !== 'https:') return { ok: false, error: 'server' };
+    } catch (_) { return { ok: false, error: 'server' }; }
+    params.server = url;
+  }
+  return { ok: true, params: params };
+}
+
+function homeStreamUrlField(target, disabled) {
+  var label = mk('label', 'home-stream-url');
+  label.appendChild(mk('span', 'timer-hint', STR.homeServerLabel));
+  var input = mk('input', '', null, { type: 'password', maxlength: '300', autocomplete: 'off',
+    'data-server-input': String(target.id), 'aria-label': target.name + ': ' + STR.homeServerLabel });
+  input.placeholder = STR.homeServerPlaceholder;
+  input.disabled = disabled;
+  label.appendChild(input);
+  return label;
+}
+
+function homeRemoveTargetFlow(target, opts) {
+  var flow = typeof marustRemoveTargetFlow === 'function'
+    ? marustRemoveTargetFlow
+    : (typeof require === 'function' ? require('../core/util').marustRemoveTargetFlow : null);
+  var options = Object.assign({ methods: { stop: 'engine.stop', remove: 'engine.remove', unlink: 'engine.unlink' } }, opts || {});
+  if (typeof flow === 'function') return flow(target, options);
+  return Promise.resolve({ ok: false, error: 'missing-remove-helper' });
+}
+
+function homeOpenSiteAdd(siteId) {
+  var sid = siteId || '';
+  if (typeof window !== 'undefined') {
+    window.__marustPendingSiteAdd = sid;
+    if (typeof openPanel === 'function') openPanel('site-add');
+    if (typeof CustomEvent === 'function' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('marust:site-add-select', { detail: { siteId: sid } }));
+    }
+  }
+}
+
 /**
  * ホーム画面（R8）。ドックの中のパネル 1 枚（id `home`）。部品は今あるパネルと同じ API を使い、ここは並べ方だけを持つ。
  * hub.js より前に読み込む（hub.js の mk・call・can・openPanel などは、呼ばれたときに使う）。
@@ -20,7 +69,7 @@ function homeTipFeature(rows, id) {
   }
   return null;
 }
-var HOME_EVENTS = ['stream.stopped', 'modes.changed', 'slot.acquired', 'site.trouble', 'engine.target.changed', 'broadcast.result', 'broadcast.stopped', 'signal.stateChanged', 'auth.updated', 'stream.metadata.changed'];
+var HOME_EVENTS = ['stream.stopped', 'modes.changed', 'slot.acquired', 'site.trouble', 'engine.target.changed', 'broadcast.result', 'broadcast.stopped', 'signal.stateChanged', 'auth.updated', 'auth.reauthCompleted', 'stream.metadata.changed'];
 
 function homeSiteName(row, id) {
   if (row && row.site && row.site.name) return row.site.name;
@@ -36,7 +85,13 @@ function homeSiteRows(modeRows, targets) {
     var m = /^site-(.+)$/.exec(String(row && row.id || ''));
     if (!m || !row.site || row.audience !== 'public' || row.visible === false) return;
     var site = m[1];
-    var mine = tg.filter(function (t) { return t && t.site === site && !(t.main === true || t.id === 'main'); }); // メイン出力はサイトの行に混ぜない
+    var siteName = (row.site && row.site.name) ? String(row.site.name).trim() : '';
+    var mine = tg.filter(function (t) {
+      if (!t || t.main === true || t.id === 'main') return false; // メイン出力はサイトの行に混ぜない
+      if (t.site === site) return true;
+      if (!t.site && ((t.destinationId && String(t.destinationId).indexOf(site + '-') === 0) || (siteName && String(t.name || '').trim() === siteName))) return true;
+      return false;
+    });
     var live = mine.some(function (t) { return t.state === 'live'; });
     var starting = mine.some(function (t) { return t.state === 'connecting' || t.state === 'reconnecting' || t.state === 'starting'; });
     var slotRow = list.filter(function (r) { return r && r.id === 'slot-' + site && r.visible !== false; })[0];
@@ -60,6 +115,24 @@ function homeSiteRows(modeRows, targets) {
     return (a.tier === 'core' ? 0 : 1) - (b.tier === 'core' ? 0 : 1) || (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
   });
   return out;
+}
+
+/**
+ * サイトに紐付いていない OBS 配信先（孤立ターゲット。DOM を使わない純粋関数）。
+ */
+function homeOrphanTargets(modeRows, targets) {
+  if (!Array.isArray(targets)) return [];
+  var rows = homeSiteRows(modeRows, targets);
+  var matchedIds = {};
+  rows.forEach(function (r) {
+    (r.targets || []).forEach(function (t) {
+      if (t && t.id != null) matchedIds[String(t.id)] = true;
+    });
+  });
+  return targets.filter(function (t) {
+    if (!t || t.main === true || t.id === 'main') return false;
+    return !matchedIds[String(t.id)];
+  });
 }
 
 /**
@@ -197,35 +270,43 @@ function ensureHomePanel() {
   obsLine.appendChild(mk('button', 'timer-btn', STR.homeObsConnect, { id: 'home-obs-btn', type: 'button' }));
   section.appendChild(obsLine);
 
-  var setup = mk('div', 'timer-setup');
-  var l1 = mk('label', '', STR.homeTitleLabel + ' ');
+  var setup = mk('div', 'timer-setup home-title-setup');
+  var l1 = mk('label', 'home-title-field', STR.homeTitleLabel + ' ');
   l1.appendChild(mk('input', '', null, { id: 'home-title', type: 'text', maxlength: '200', autocomplete: 'off' }));
-  var l2 = mk('label', '', STR.homeCategoryLabel + ' ');
+  var l2 = mk('label', 'home-category-field', STR.homeCategoryLabel + ' ');
   l2.appendChild(mk('input', '', null, { id: 'home-category', type: 'text', maxlength: '100', autocomplete: 'off' }));
   setup.appendChild(l1);
   setup.appendChild(l2);
   setup.appendChild(mk('button', 'timer-btn primary', STR.homeApplyAll, { id: 'home-apply', type: 'button', 'data-need': 'write' }));
   setup.appendChild(mk('button', 'timer-btn', 'タイトル変更の詳細画面', { id: 'home-title-plugin-open', type: 'button' }));
   section.appendChild(setup);
-  section.appendChild(mk('p', 'timer-hint', '', { id: 'home-title-plugin-bar', 'aria-live': 'polite' }));
   section.appendChild(mk('p', 'timer-hint', '', { id: 'home-apply-status', 'aria-live': 'polite' }));
 
-  // 配信ボタン: 全配信開始・全配信停止と、サイトごとのボタン（止まっている＝薄い赤、配信中＝明るい緑）
+  // 配信ボタン: 全配信開始・全配信停止と、サイトごとのボタン（左タイル + 右常時インスペクタの 2 カラム構成）
   var actions = mk('div', 'timer-actions broadcast-main');
   actions.appendChild(mk('button', 'timer-btn primary', STR.homeStart, { id: 'home-start', type: 'button', 'data-need': 'write' }));
   section.appendChild(actions);
-  section.appendChild(mk('div', 'site-buttons', null, { id: 'home-site-buttons' }));
-  section.appendChild(mk('p', 'timer-hint', '', { id: 'home-broadcast-status', 'aria-live': 'polite' }));
-  section.appendChild(mk('div', 'broadcast-failed', null, { id: 'home-broadcast-failed', hidden: '' }));
+  var masterDetail = mk('div', 'home-master-detail');
+  var masterCol = mk('div', 'home-master');
+  var toolbar = mk('div', 'stream-btn-toolbar', null, { id: 'home-btn-toolbar' });
+  var tbLeft = mk('div', 'stream-btn-toolbar-left');
+  tbLeft.appendChild(mk('button', 'stream-btn-mode', STR.streamModeEditAction, { type: 'button', id: 'home-btn-mode', 'aria-pressed': 'false' }));
+  tbLeft.appendChild(mk('span', 'stream-mode-label', STR.streamToolbarHint, { id: 'home-btn-hint' }));
+  var tbRight = mk('div', 'stream-btn-toolbar-right');
+  tbRight.appendChild(mk('button', 'timer-btn primary stream-btn-add', STR.homeSiteAdd, { type: 'button', id: 'home-btn-add' }));
+  toolbar.appendChild(tbLeft);
+  toolbar.appendChild(tbRight);
+  masterCol.appendChild(toolbar);
+  masterCol.appendChild(mk('div', 'site-buttons', null, { id: 'home-site-buttons' }));
+  masterCol.appendChild(mk('p', 'timer-hint', '', { id: 'home-broadcast-status', 'aria-live': 'polite' }));
+  masterCol.appendChild(mk('div', 'broadcast-failed', null, { id: 'home-broadcast-failed', hidden: '' }));
   var ctl = mk('label', 'timer-hint', null, { id: 'home-obs-control-label' });
   ctl.appendChild(mk('input', '', null, { id: 'home-obs-control', type: 'checkbox', 'data-need': 'write' }));
   ctl.appendChild(document.createTextNode(' ' + STR.obsControlLabel));
-  section.appendChild(ctl);
+  masterDetail.appendChild(masterCol);
+  masterDetail.appendChild(mk('aside', 'home-inline-editor home-inspector', null, { id: 'home-inline-editor', hidden: '', 'aria-label': STR.homeInspectorLabel }));
+  section.appendChild(masterDetail);
 
-  var head = mk('div', 'home-head');
-  head.appendChild(mk('h3', '', STR.homeSiteHead));
-  head.appendChild(mk('button', 'timer-btn', STR.homeSiteAdd, { id: 'home-site-add', type: 'button' }));
-  section.appendChild(head);
   section.appendChild(mk('div', '', null, { id: 'home-sites' }));
 
   section.appendChild(mk('p', 'timer-hint home-line', null, { id: 'home-line', 'aria-live': 'polite' }));
@@ -235,6 +316,7 @@ function ensureHomePanel() {
   [STR.switchTitleHint, STR.switchDestHint, STR.switchObsHint, STR.commentHint].forEach(function (t) {
     notes.appendChild(mk('p', 'timer-hint', t));
   });
+  notes.appendChild(ctl);
   section.appendChild(notes);
   // 中級・上級: 機能の一覧（チェックで入れる／外す）は「機能を足す」パネルへ
   var features = mk('div', 'timer-actions home-features-row', null, { id: 'home-features' });
@@ -248,19 +330,24 @@ function ensureHomePanel() {
   card.appendChild(mk('div', 'timer-actions', null, { id: 'home-modal-foot' }));
   modal.appendChild(card);
   section.appendChild(modal);
+  // タイトル同期の状態は操作部の一番下にまとめる。失敗表示は再試行ボタンとして描く。
+  section.appendChild(mk('p', 'timer-hint home-title-plugin-bar', '', { id: 'home-title-plugin-bar', 'aria-live': 'polite' }));
   host.appendChild(section);
   return section;
 }
 
 function initHome() {
+  var call = panelCall('home');
   var root = ensureHomePanel();
   if (!root || root.dataset.bound === '1') return;
   root.dataset.bound = '1';
+  root.addEventListener('marust:panel-refresh', function () { refreshFast(); refreshSlow(); refreshStats(); });
   function el(id) { return root.querySelector('#' + id); }
-  var state = { allTargets: [], isWindow: false, sites: [], groups: [], login: null, slots: {}, alert: null, tips: { pending: '', features: [] }, uplink: null, uplinkOff: false, watch: null, liveCount: null, controlOn: false, obs: null, ids: [], stats: {}, destRows: [], mainMsg: '', siteLive: {}, obsStopped: false, lastStopAt: 0, prevLive: null, titlePlugin: null };
+  var state = { allTargets: [], orphans: [], isWindow: false, sites: [], groups: [], login: null, slots: {}, alert: null, obsIssues: [], tips: { pending: '', features: [] }, thumbnailSites: null, uplink: null, uplinkOff: false, watch: null, liveCount: null, controlOn: false, obs: null, ids: [], stats: {}, destRows: [], mainMsg: '', siteLive: {}, obsStopped: false, lastStopAt: 0, prevLive: null, titlePlugin: null };
   var busyFast = false;
   var busySlow = false;
   var busyStats = false;
+  var btnClickMode = 'toggle';
   attachFavorites(el('home-title'), 'title');
   attachFavorites(el('home-category'), 'category');
   var homeDraftTimer = null;
@@ -286,8 +373,125 @@ function initHome() {
   var timerEvent = null;
   var openDetails = {};   // 詳細を開いているサイト（描き直しても開いたままにする）
   var keyBoxOpen = {};    // キー差し替えの入力欄を開いているターゲット
+  var editorState = { mode: 'site', key: '' }; // 'site' | 'add' | ''
+  var lastSiteKey = '';
+  var sitesDrawerOpen = false;
   var lastSig = '';
   var burst = [];
+
+  function findGroupByKey(key) {
+    if (!key) return null;
+    for (var i = 0; i < state.groups.length; i += 1) {
+      if (state.groups[i] && state.groups[i].key === key) return state.groups[i];
+    }
+    return null;
+  }
+
+  function defaultSelectedGroup() {
+    return state.groups.filter(function (g) { return !g.isMain && !g.enabled; })[0]
+      || state.groups.filter(function (g) { return !g.isMain; })[0]
+      || state.groups[0]
+      || null;
+  }
+
+  function syncEditorSelection() {
+    if (isSimpleHome()) {
+      editorState = { mode: '', key: '' };
+      return null;
+    }
+    if (editorState.mode === 'add') return null;
+    var hit = findGroupByKey(editorState.key) || findGroupByKey(lastSiteKey) || defaultSelectedGroup();
+    if (hit) {
+      lastSiteKey = hit.key;
+      editorState = { mode: 'site', key: hit.key };
+    } else {
+      editorState = { mode: 'site', key: '' };
+    }
+    return hit;
+  }
+
+  var homeModeBtn = el('home-btn-mode');
+  if (homeModeBtn) {
+    homeModeBtn.addEventListener('click', function () {
+      btnClickMode = btnClickMode === 'edit' ? 'toggle' : 'edit';
+      if (editorState.mode === 'add') {
+        editorState = { mode: 'site', key: lastSiteKey };
+      }
+      syncEditorSelection();
+      paintButtons();
+      paintInlineEditor(true);
+    });
+  }
+  var homeAddBtn = el('home-btn-add');
+  if (homeAddBtn) {
+    homeAddBtn.addEventListener('click', function () {
+      if (editorState.mode === 'add') {
+        editorState = { mode: 'site', key: lastSiteKey };
+        syncEditorSelection();
+      } else {
+        if (editorState.mode === 'site' && editorState.key) lastSiteKey = editorState.key;
+        editorState = { mode: 'add', key: '' };
+      }
+      paintButtons();
+      paintInlineEditor(true);
+    });
+  }
+
+  function openGroupEditor(g) {
+    if (!g) return;
+    if (isSimpleHome()) { openSiteModal(g); return; }
+    lastSiteKey = g.key;
+    editorState = { mode: 'site', key: g.key };
+    paintButtons();
+    paintInlineEditor(true);
+  }
+
+  function handleOpenSiteEditor(detail) {
+    if (!detail) return;
+    if (detail.mode === 'add') {
+      if (typeof window !== 'undefined' && window.marustPendingSiteEditor) window.marustPendingSiteEditor = null;
+      if (editorState.mode === 'site' && editorState.key) lastSiteKey = editorState.key;
+      editorState = { mode: 'add', key: '' };
+      paintButtons();
+      paintInlineEditor(true);
+      return;
+    }
+    var hit = null;
+    if (detail.key) {
+      hit = state.groups.filter(function (g) { return g.key === detail.key; })[0];
+    }
+    if (!hit && detail.site) {
+      hit = state.groups.filter(function (g) { return g.site === detail.site; })[0];
+    }
+    if (!hit && Array.isArray(detail.targetIds) && detail.targetIds.length) {
+      hit = state.groups.filter(function (g) {
+        return (g.targets || []).some(function (t) { return detail.targetIds.indexOf(String(t.id)) !== -1; });
+      })[0];
+    }
+    if (!hit && detail.label) {
+      hit = state.groups.filter(function (g) { return g.label === detail.label; })[0];
+    }
+    if (hit) {
+      if (typeof window !== 'undefined' && window.marustPendingSiteEditor) window.marustPendingSiteEditor = null;
+      openGroupEditor(hit);
+    } else if ((detail.site || detail.label) && (state.groups.length > 0 || state.sites.length > 0)) {
+      if (typeof window !== 'undefined' && window.marustPendingSiteEditor) window.marustPendingSiteEditor = null;
+      openGroupEditor({
+        key: detail.key || ('s:' + (detail.site || 'custom')),
+        site: detail.site || '',
+        label: detail.label || detail.site || '',
+        targets: [],
+        destIds: [],
+        orphanIds: [],
+        state: 'stopped',
+        enabled: false
+      });
+    }
+  }
+
+  window.addEventListener('marust:open-site-editor', function (ev) {
+    handleOpenSiteEditor(ev && ev.detail);
+  });
 
   function visible() { return !!root.offsetParent; }
   function say(id, text) { var n = el(id); if (n) n.textContent = text || ''; }
@@ -313,12 +517,62 @@ function initHome() {
     box.appendChild(document.createTextNode(' '));
     box.appendChild(b);
   }
+  var lastNotifiedLoginKey = '';
+  function notifyLoginExpired(alert) {
+    if (!alert || alert.kind !== 'login-expired') return;
+    var key = String(alert.site || '') + ':' + String(alert.at || alert.code || '');
+    if (lastNotifiedLoginKey === key) return;
+    lastNotifiedLoginKey = key;
+    var win = panelWindow(root);
+    if (!win || typeof win.Notification !== 'function') return;
+    try {
+      if (win.Notification.permission === 'denied') return;
+      var body = STR.homeAlert(siteLabel(alert.site), alert);
+      var show = function () {
+        try {
+          var n = new win.Notification('丸スト: ログインが切れています', { body: body, tag: 'marust-login-' + String(alert.site || 'site') });
+          n.onclick = function () {
+            try { win.focus(); } catch (_) {}
+            if (typeof openPanel === 'function') openPanel('secrets');
+          };
+        } catch (_) {}
+      };
+      if (win.Notification.permission === 'granted') show();
+      else if (typeof win.Notification.requestPermission === 'function') {
+        Promise.resolve(win.Notification.requestPermission()).then(function (p) { if (p === 'granted') show(); }).catch(function () {});
+      }
+    } catch (_) {}
+  }
   function paintAlert() {
     paintTimerAck();
     var box = el('home-alert');
     while (box.firstChild) box.removeChild(box.firstChild);
-    if (!state.alert && !state.obsStopped) { box.hidden = true; return; }
+    box.classList.remove('is-login-expired');
+    var obsIssues = Array.isArray(state.obsIssues) ? state.obsIssues : [];
+    if (!state.alert && !state.obsStopped && !obsIssues.length) { box.hidden = true; return; }
     box.hidden = false;
+    if (obsIssues.length) {
+      obsIssues.forEach(function (iss, idx) {
+        if (idx > 0) box.appendChild(document.createElement('br'));
+        var label = iss.id === 'duplicate-main-site'
+          ? (siteLabel(iss.site) + ' が OBS メインと同時配信で二重になっています。')
+          : 'OBS の Twitch Enhanced Broadcasting（マルチトラック動画）が同時配信と競合しています。';
+        box.appendChild(mk('span', '', label));
+        var fixBtn = mk('button', 'timer-btn', iss.streaming ? '配信終了後に自動修正' : '1クリックで修正', { type: 'button' });
+        if (!state.isWindow || !can.write || iss.streaming) fixBtn.disabled = true;
+        fixBtn.addEventListener('click', function () {
+          fixBtn.disabled = true;
+          call('obs.repair', { issue: iss.id }).then(function (r) {
+            if (!r || r.ok === false) panelWindow(root).alert(STR.sendSwitchError(r && r.error));
+            refreshSlow();
+            refreshFast();
+          }).catch(function () { fixBtn.disabled = false; });
+        });
+        box.appendChild(document.createTextNode(' '));
+        box.appendChild(fixBtn);
+      });
+      if (state.obsStopped || state.alert) box.appendChild(document.createElement('br'));
+    }
     if (state.obsStopped) {
       // OBS が止まったときの知らせ。自動でやり直さない。次の配信開始か閉じるボタンで消える。
       box.appendChild(mk('span', '', STR.obsStoppedNotice));
@@ -328,6 +582,10 @@ function initHome() {
       box.appendChild(ob);
     }
     if (!state.alert) return;
+    if (state.alert.kind === 'login-expired') {
+      box.classList.add('is-login-expired');
+      notifyLoginExpired(state.alert);
+    }
     if (state.obsStopped) box.appendChild(document.createElement('br'));
     box.appendChild(mk('span', '', STR.homeAlert(siteLabel(state.alert.site), state.alert)));
     var b = mk('button', 'timer-btn', STR.homeAlertDismiss, { type: 'button', id: 'home-alert-dismiss' });
@@ -339,27 +597,52 @@ function initHome() {
     box.appendChild(b);
     paintRelinkButton(box);
   }
-  // ログイン切れの知らせには、その場で結び直すボタンを付ける。押されたときだけブラウザを開く（勝手には開かない）。
+  var SITE_LOGIN_URLS = {
+    twitcasting: 'https://twitcasting.tv/',
+    niconico: 'https://account.nicovideo.jp/login',
+    fc2: 'https://live.fc2.com/',
+    vk: 'https://live.vkvideo.ru/',
+    rumble: 'https://rumble.com/',
+    soop: 'https://www.sooplive.co.kr/',
+    kick: 'https://kick.com/',
+    kukulu: 'https://live.erinn.biz/',
+    picarto: 'https://picarto.tv/'
+  };
+  // ログイン切れの知らせには、その場で結び直すボタンと金庫パネル導線を付ける。押されたときだけブラウザを開く（勝手には開かない）。
   var relinking = false;
   function paintRelinkButton(box) {
     var alert = state.alert;
     if (!alert || alert.kind !== 'login-expired') return;
     var row = loginOf(alert.site);
-    if (!row || row.type !== 'oauth') return;
     var name = siteLabel(alert.site);
-    var rb = mk('button', 'timer-btn', STR.homeRelink(name), { type: 'button', id: 'home-alert-relink' });
-    if (!state.isWindow || !can.write) rb.disabled = true;
-    rb.addEventListener('click', function () {
-      if (relinking) { window.alert(STR.sitesRelinkBusy); return; }
-      if (!window.confirm(STR.sitesRelinkConfirm(name))) return;
-      relinking = true;
-      call('auth.reauth', { site: alert.site }).then(function (res) {
-        relinking = false;
-        window.alert(res && res.ok === true ? STR.sitesRelinkDone : STR.loginErr(res && res.error));
-      }).catch(function () { relinking = false; window.alert(STR.loginErr('failed')); });
-    });
-    box.appendChild(document.createTextNode(' '));
-    box.appendChild(rb);
+    if (row && row.type === 'oauth') {
+      var rb = mk('button', 'timer-btn', STR.homeRelink(name), { type: 'button', id: 'home-alert-relink' });
+      if (!state.isWindow || !can.write) rb.disabled = true;
+      rb.addEventListener('click', function () {
+        if (relinking) { panelWindow(root).alert(STR.sitesRelinkBusy); return; }
+        if (!panelWindow(root).confirm(STR.sitesRelinkConfirm(name))) return;
+        relinking = true;
+        call('auth.reauth', { site: alert.site }).then(function (res) {
+          relinking = false;
+          panelWindow(root).alert(res && res.ok === true ? STR.sitesRelinkDone : STR.loginErr(res && res.error));
+        }).catch(function () { relinking = false; panelWindow(root).alert(STR.loginErr('failed')); });
+      });
+      box.appendChild(document.createTextNode(' '));
+      box.appendChild(rb);
+    } else if (SITE_LOGIN_URLS[alert.site]) {
+      var ob = mk('button', 'timer-btn', name + ' を開く', { type: 'button', id: 'home-alert-open-site' });
+      ob.addEventListener('click', function () {
+        try { panelWindow(root).open(SITE_LOGIN_URLS[alert.site], '_blank', 'noopener'); } catch (_) {}
+      });
+      box.appendChild(document.createTextNode(' '));
+      box.appendChild(ob);
+    }
+    if (typeof openPanel === 'function') {
+      var sb = mk('button', 'timer-btn', '金庫・ログインを開く', { type: 'button', id: 'home-alert-secrets' });
+      sb.addEventListener('click', function () { openPanel('secrets'); });
+      box.appendChild(document.createTextNode(' '));
+      box.appendChild(sb);
+    }
   }
   function paintObs() {
     var ok = state.obs === true;
@@ -374,17 +657,50 @@ function initHome() {
     return hit;
   }
   // サイトの枠（計画 X・S5b）: そのサイトに効く機能（manifest の for）と、セットの一覧と入／切。置き場ではなく名乗りで集めて見せる。
-  function frameFeatureLine(f) {
+  function syncThumbnailSite(siteId, wantOn, featureOn) {
+    var ensurePlugin = (!wantOn || featureOn)
+      ? Promise.resolve({ ok: true })
+      : call('features.set', { id: 'thumbnail', enabled: true });
+    return ensurePlugin.then(function (res) {
+      if (!res || res.ok !== true) return res;
+      return call('thumbnail.status', {}).then(function (st) {
+        if (!st || st.ok !== true || !st.settings) return { ok: false, error: (st && st.error) || 'unavailable' };
+        var cur = st.settings;
+        var sites = Array.isArray(cur.sites) ? cur.sites.slice() : [];
+        var idx = sites.indexOf(siteId);
+        if (wantOn && idx === -1) sites.push(siteId);
+        if (!wantOn && idx !== -1) sites.splice(idx, 1);
+        return call('thumbnail.preferences', {
+          sites: sites,
+          immediate: cur.immediate !== false,
+          clipboardEnabled: cur.clipboardEnabled === true,
+          contextMenuEnabled: cur.contextMenuEnabled !== false,
+          targets: cur.targets && typeof cur.targets === 'object' ? cur.targets : {}
+        }).then(function (prefRes) {
+          if (prefRes && prefRes.ok === true && prefRes.settings && Array.isArray(prefRes.settings.sites)) {
+            state.thumbnailSites = prefRes.settings.sites.slice();
+          }
+          return prefRes;
+        });
+      });
+    });
+  }
+  function frameFeatureLine(f, siteId) {
     var line = mk('div', 'feature-row', null, { 'data-frame-feature': f.id });
     var label = mk('label', 'site-send');
     var cb = mk('input', '', null, { type: 'checkbox', 'data-frame-toggle': f.id, 'aria-label': f.label });
-    cb.checked = f.on === true;
+    var isThumbSite = f.id === 'thumbnail' && siteId && siteId !== '*' && Array.isArray(state.thumbnailSites);
+    cb.checked = isThumbSite ? (f.on === true && state.thumbnailSites.indexOf(siteId) !== -1) : (f.on === true);
     if (!can.write || !state.isWindow) cb.disabled = true;
     cb.addEventListener('change', function () {
-      call('features.set', { id: f.id, enabled: cb.checked }).then(function (r) {
-        if (!r || r.ok !== true) { cb.checked = !cb.checked; window.alert(r && r.error === 'streaming' ? STR.featuresStreaming : STR.featuresFailed); return; }
+      var want = cb.checked;
+      var req = (f.id === 'thumbnail' && siteId && siteId !== '*')
+        ? syncThumbnailSite(siteId, want, f.on === true)
+        : call('features.set', { id: f.id, enabled: want });
+      req.then(function (r) {
+        if (!r || r.ok !== true) { cb.checked = !want; panelWindow(root).alert(r && r.error === 'streaming' ? STR.featuresStreaming : STR.featuresFailed); return; }
         refreshPluginCatalog().then(function () { loadFrame(); });
-      }).catch(function () { cb.checked = !cb.checked; });
+      }).catch(function () { cb.checked = !want; });
     });
     label.appendChild(cb);
     label.appendChild(document.createTextNode(' ' + f.label));
@@ -405,7 +721,7 @@ function initHome() {
     if (!can.write || !state.isWindow) cb.disabled = true;
     cb.addEventListener('change', function () {
       call('features.setSet', { id: set.id, enabled: cb.checked }).then(function (r) {
-        if (!r || r.ok !== true) { cb.checked = !cb.checked; window.alert(r && r.error === 'streaming' ? STR.featuresStreaming : STR.featuresFailed); return; }
+        if (!r || r.ok !== true) { cb.checked = !cb.checked; panelWindow(root).alert(r && r.error === 'streaming' ? STR.featuresStreaming : STR.featuresFailed); return; }
         refreshPluginCatalog().then(function () { loadFrame(); });
       }).catch(function () { cb.checked = !cb.checked; });
     });
@@ -419,28 +735,88 @@ function initHome() {
     var wrap = mk('div', 'home-frame', null, { 'data-site-frame': siteId });
     if (!levelAtLeast('standard') || !Array.isArray(state.featureRows)) return wrap; // 初級では機能のプラグインを読み込まない（V5）
     var mine = state.featureRows.filter(function (f) { return Array.isArray(f.for) && f.for.indexOf(siteId) !== -1; });
-    var all = state.featureRows.filter(function (f) { return Array.isArray(f.for) && f.for.indexOf('*') !== -1 && f.for.indexOf(siteId) === -1; });
     var sets = (state.setRows || []).filter(function (s) { return Array.isArray(s.for) && s.for.indexOf(siteId) !== -1; });
     wrap.appendChild(mk('h4', '', STR.siteFrameTitle));
     if (!mine.length && !sets.length) wrap.appendChild(mk('p', 'timer-hint', STR.siteFrameEmpty));
     sets.forEach(function (s) { wrap.appendChild(frameSetLine(s)); });
-    mine.forEach(function (f) { wrap.appendChild(frameFeatureLine(f)); });
-    if (all.length) {
-      wrap.appendChild(mk('h4', '', STR.siteFrameAll));
-      all.forEach(function (f) { wrap.appendChild(frameFeatureLine(f)); });
-    }
+    mine.forEach(function (f) { wrap.appendChild(frameFeatureLine(f, siteId)); });
     return wrap;
   }
   function loadFrame() {
     if (!levelAtLeast('standard')) return Promise.resolve();
     return Promise.all([
       call('features.list', {}).then(function (r) { state.featureRows = r && r.ok === true && Array.isArray(r.features) ? r.features : null; }).catch(function () { state.featureRows = null; }),
-      call('features.sets', {}).then(function (r) { state.setRows = r && r.ok === true && Array.isArray(r.sets) ? r.sets : []; }).catch(function () { state.setRows = []; })
+      call('features.sets', {}).then(function (r) { state.setRows = r && r.ok === true && Array.isArray(r.sets) ? r.sets : []; }).catch(function () { state.setRows = []; }),
+      call('thumbnail.status', {}).then(function (r) {
+        state.thumbnailSites = r && r.ok === true && r.settings && Array.isArray(r.settings.sites) ? r.settings.sites.slice() : null;
+      }).catch(function () { state.thumbnailSites = null; })
     ]).then(function () { lastSig = ''; paintSites(); if (modalKey) paintModal(); });
   }
-  function detailBlock(row, basic) {
+  function detailBlock(row, basic, opts) {
+    var o = opts || {};
+    var isInline = o.inline === true;
     var wrap = mk('div', 'home-detail');
-    if (!row.targets.length) wrap.appendChild(mk('p', 'timer-hint', STR.homeNoDest));
+    if (!row.targets.length) {
+      wrap.appendChild(mk('p', 'timer-hint', STR.homeNoDest));
+      var addDetailBtn = mk('button', 'timer-btn primary home-detail-add', STR.homeDetailAdd, { type: 'button', 'data-home-add-site': row.site });
+      addDetailBtn.addEventListener('click', function () {
+        if (basic) closeSiteModal();
+        if (isInline) editorState = { mode: '', key: '' };
+        homeOpenSiteAdd(row.site);
+      });
+      wrap.appendChild(addDetailBtn);
+    }
+    var nonMainTargets = (row.targets || []).filter(function (t) { return t && !(t.main === true || t.id === 'main'); });
+    if (nonMainTargets.length > 1) {
+      var bulkBar = mk('div', 'home-detail-bulk');
+      var emptyStopped = nonMainTargets.filter(function (t) { return t.state === 'stopped' && !t.keyTail && !t.enabled; });
+      if (emptyStopped.length > 0) {
+        var cleanEmptyBtn = mk('button', 'timer-btn danger', STR.homeRemoveEmptyDuplicates(emptyStopped.length), { type: 'button', 'data-act': 'remove-empty-site' });
+        if (!can.write || !state.isWindow) cleanEmptyBtn.disabled = true;
+        cleanEmptyBtn.addEventListener('click', function () {
+          if (!panelWindow(root).confirm(STR.homeRemoveEmptyConfirm(row.name, emptyStopped.length))) return;
+          var chain = Promise.resolve();
+          emptyStopped.forEach(function (et) {
+            chain = chain.then(function () {
+              return homeRemoveTargetFlow(et, {
+                call: call,
+                confirm: function () { return true; },
+                notifyError: function () {}
+              });
+            });
+          });
+          chain.then(function () {
+            lastSig = '';
+            refreshFast();
+          });
+        });
+        bulkBar.appendChild(cleanEmptyBtn);
+      }
+      if (!isInline) {
+        var cleanAllBtn = mk('button', 'timer-btn danger', STR.homeRemoveAllSite(row.name, nonMainTargets.length), { type: 'button', 'data-act': 'remove-all-site' });
+        if (!can.write || !state.isWindow) cleanAllBtn.disabled = true;
+        cleanAllBtn.addEventListener('click', function () {
+          if (!panelWindow(root).confirm(STR.homeRemoveAllConfirm(row.name, nonMainTargets.length))) return;
+          var chain = Promise.resolve();
+          nonMainTargets.forEach(function (at) {
+            chain = chain.then(function () {
+              return homeRemoveTargetFlow(at, {
+                call: call,
+                confirm: function () { return true; },
+                notifyError: function () {}
+              });
+            });
+          });
+          chain.then(function () {
+            lastSig = '';
+            if (basic) closeSiteModal();
+            refreshFast();
+          });
+        });
+        bulkBar.appendChild(cleanAllBtn);
+      }
+      if (bulkBar.firstChild) wrap.appendChild(bulkBar);
+    }
     row.targets.forEach(function (t) {
       if (t.main === true || t.id === 'main') {
         var drow = mainDestRow();
@@ -451,33 +827,72 @@ function initHome() {
       } // メイン出力はキーの欄・削除・リンク解除を出さない
       var line = mk('div', 'home-target');
       var sync = (t.syncStart || t.syncStop) ? STR.homeSyncOn : STR.homeSyncOff;
-      line.appendChild(mk('p', 'timer-hint', t.name + '（' + STR.state(t.state) + (t.enabled ? '' : STR.stateDisabledSuffix) + '）' + (t.lastError ? ' / ' + t.lastError : '')));
+      var statusP = mk('p', 'timer-hint', t.name + '（' + STR.state(t.state) + (t.enabled ? '' : STR.stateDisabledSuffix) + '）' + (t.lastError ? ' / ' + t.lastError : ''));
+      var badges = mk('span', 'home-target-badges');
+      if (!t.linked || !t.site) {
+        badges.appendChild(mk('span', 'home-badge warn', STR.homeModalUnlinkedBadge));
+      }
+      var keyStatus = t.keyTail ? STR.homeModalKeyTail(t.keyTail) : STR.homeModalKeyMissing;
+      badges.appendChild(mk('span', 'home-badge' + (t.keyTail ? ' ok' : ''), keyStatus));
+      statusP.appendChild(badges);
+      line.appendChild(statusP);
       if (!basic) line.appendChild(mk('p', 'timer-hint', STR.homeSyncLabel + ': ' + sync));
       var acts = mk('div', 'timer-actions');
       var tid = String(t.id);
       var dis = !can.write || !state.isWindow;
-      [['key-toggle', STR.homeKeyReplace], ['remove', STR.homeRemove], ['unlink', STR.homeUnlink]].forEach(function (pair) {
-        if (pair[0] === 'unlink' && !t.destinationId) return;
-        var b = mk('button', 'timer-btn', pair[1], { type: 'button', 'data-act': pair[0], 'data-target-id': tid, 'data-dest-id': t.destinationId || '' });
+      var isRunning = ['live', 'connecting', 'reconnecting', 'starting'].indexOf(t.state) !== -1;
+      var removeLabel = isRunning ? (STR.homeRemoveRunning || '止めてから削除') : STR.homeRemove;
+      var actPairs = isInline
+        ? [['remove', removeLabel], ['unlink', STR.homeUnlink]]
+        : [['key-toggle', STR.homeKeyReplace], ['remove', removeLabel], ['unlink', STR.homeUnlink]];
+      actPairs.forEach(function (pair) {
+        if (pair[0] === 'unlink' && (!t.destinationId || !t.site)) return;
+        var btnCls = 'timer-btn' + (pair[0] === 'remove' ? ' danger' : '');
+        var b = mk('button', btnCls, pair[1], { type: 'button', 'data-act': pair[0], 'data-target-id': tid, 'data-dest-id': t.destinationId || '' });
         if (dis) b.disabled = true;
         acts.appendChild(b);
       });
-      line.appendChild(acts);
+      if (acts.firstChild && !(isInline && nonMainTargets.length === 1 && !t.destinationId && !t.site)) {
+        line.appendChild(acts);
+      }
       var kb = mk('div', 'timer-setup home-keybox', null, { 'data-keybox': tid });
-      kb.hidden = !keyBoxOpen[tid];
+      kb.hidden = isInline ? false : !keyBoxOpen[tid];
       var isLive = ['live', 'connecting', 'reconnecting'].indexOf(t.state) !== -1;
+      kb.appendChild(homeStreamUrlField(t, isLive || dis));
+      kb.appendChild(mk('p', 'timer-hint', STR.homeServerHint));
       var input = mk('input', '', null, { type: 'password', maxlength: '300', autocomplete: 'off', 'data-key-input': tid, 'aria-label': t.name + ': ' + STR.homeKeyReplace });
       input.placeholder = STR.secretPlaceholder(t.keyTail);
       if (isLive) input.disabled = true;
       kb.appendChild(input);
       kb.appendChild(mk('span', 'timer-hint key-tail-hint', STR.secretPlaceholder(t.keyTail)));
-      var saveBtn = mk('button', 'timer-btn', STR.homeKeySave, { type: 'button', 'data-act': 'key-save', 'data-target-id': tid });
-      if (isLive) saveBtn.disabled = true;
+      var saveBtn = mk('button', 'timer-btn' + (isInline ? ' primary' : ''), isInline ? (STR.homeEditorKeySaveBtn || STR.homeKeySave) : STR.homeKeySave, { type: 'button', 'data-act': 'key-save', 'data-target-id': tid });
+      if (isLive || dis) saveBtn.disabled = true;
       kb.appendChild(saveBtn);
       if (isLive) {
         kb.appendChild(mk('p', 'timer-hint key-live-note', STR.homeKeyLocked));
       }
-      line.appendChild(kb);
+      if (t.keyInVault && t.destinationId) {
+        var restoreBtn = mk('button', 'timer-btn', '金庫のキーを OBS へ復元', { type: 'button' });
+        if (isLive || dis) restoreBtn.disabled = true;
+        restoreBtn.addEventListener('click', function () {
+          restoreBtn.disabled = true;
+          call('destination.restoreKey', { id: String(t.destinationId) }).then(function (r) {
+            if (!r || r.ok === false) panelWindow(root).alert(STR.sendSwitchError(r && r.error));
+            else panelWindow(root).alert('金庫から OBS へストリームキーを復元しました');
+            refreshFast();
+          }).catch(function () { restoreBtn.disabled = false; });
+        });
+        kb.appendChild(document.createTextNode(' '));
+        kb.appendChild(restoreBtn);
+      }
+      if (isInline) {
+        var keyAdv = mk('details', 'adv home-key-adv');
+        keyAdv.appendChild(mk('summary', '', '配信キーの変更・復元（必要なときだけ）'));
+        keyAdv.appendChild(kb);
+        line.appendChild(keyAdv);
+      } else {
+        line.appendChild(kb);
+      }
       wrap.appendChild(line);
     });
     if (!basic && row.autoSlot !== 'none') {
@@ -536,15 +951,21 @@ function initHome() {
   }
   function paintSites() {
     var mainView = homeMainOutputView(mainDestRow(), mainTargetRow(), state.sites);
-    var sig = JSON.stringify([state.sites, state.siteLive, state.login, state.slots, state.isWindow, can.write, uiLevel, state.featureRows, state.setRows, mainView, state.mainMsg]);
+    var sig = JSON.stringify([state.sites, state.orphans, state.siteLive, state.login, state.slots, state.isWindow, can.write, uiLevel, state.featureRows, state.setRows, mainView, state.mainMsg]);
     if (sig === lastSig) return; // 変わっていなければ描き直さない
     lastSig = sig;
     var box = el('home-sites');
+    var prevDrawer = box.querySelector('details.home-sites-drawer');
+    if (prevDrawer) sitesDrawerOpen = prevDrawer.open === true;
     var open = box.querySelectorAll('details[data-home-detail]');
     for (var i = 0; i < open.length; i += 1) openDetails[open[i].getAttribute('data-home-detail')] = open[i].open === true;
     while (box.firstChild) box.removeChild(box.firstChild);
-    box.appendChild(mainOutputBlock(mainView));
-    if (!state.sites.length) { box.appendChild(mk('p', 'empty', STR.homeNoSites)); }
+    var drawer = mk('details', 'adv home-sites-drawer');
+    if (sitesDrawerOpen) drawer.open = true;
+    drawer.addEventListener('toggle', function () { sitesDrawerOpen = drawer.open === true; });
+    drawer.appendChild(mk('summary', '', STR.homeSitesDrawerSummary((state.orphans || []).length)));
+    drawer.appendChild(mainOutputBlock(mainView));
+    if (!state.sites.length) { drawer.appendChild(mk('p', 'empty', STR.homeNoSites)); }
 
     // Standard / Advanced UI
     var table = mk('table', 'dest-table home-sites');
@@ -562,6 +983,14 @@ function initHome() {
       st.className = row.destState === 'live' ? 'state-live' : (row.destState === 'connecting' ? 'state-connecting' : 'state-stopped');
       var rowSiteLive = row.destState === 'live' && row.targets.some(function (t) { return t.state === 'live' && t.destinationId && state.siteLive[t.destinationId] === true; });
       st.textContent = row.destState === 'none' ? STR.homeNoDest : (rowSiteLive ? STR.stateLiveWithSite() : STR.state(row.destState));
+      if (row.destState === 'none') {
+        var addInlineBtn = mk('button', 'home-btn home-inline-add', STR.homeInlineAdd, { type: 'button', 'data-home-add-site': row.site });
+        addInlineBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          homeOpenSiteAdd(row.site);
+        });
+        st.appendChild(addInlineBtn);
+      }
       tr.appendChild(st);
       var use = document.createElement('td');
       var useLabel = mk('label', 'site-send');
@@ -606,7 +1035,65 @@ function initHome() {
       more.appendChild(cell);
       table.appendChild(more);
     });
-    box.appendChild(table);
+    drawer.appendChild(table);
+
+    if (state.orphans && state.orphans.length > 0) {
+      var orphansCard = mk('div', 'home-orphans', null, { id: 'home-orphans' });
+      orphansCard.appendChild(mk('h4', '', STR.homeOrphansHead));
+      orphansCard.appendChild(mk('p', '', STR.homeOrphansHint));
+      var stoppedOrphans = state.orphans.filter(function (t) { return t.state === 'stopped'; });
+      if (stoppedOrphans.length > 0) {
+        var clearBtn = mk('button', 'timer-btn danger', STR.homeOrphansClearStopped(stoppedOrphans.length), { type: 'button' });
+        if (!can.write || !state.isWindow) clearBtn.disabled = true;
+        clearBtn.addEventListener('click', function () {
+          if (!panelWindow(root).confirm(STR.homeOrphansClearConfirm(stoppedOrphans.length))) return;
+          var chain = Promise.resolve();
+          stoppedOrphans.forEach(function (ot) {
+            chain = chain.then(function () {
+              return homeRemoveTargetFlow(ot, {
+                call: call,
+                confirm: function () { return true; },
+                notifyError: function () {}
+              });
+            });
+          });
+          chain.then(function () {
+            lastSig = '';
+            refreshFast();
+          });
+        });
+        orphansCard.appendChild(clearBtn);
+      }
+      state.orphans.forEach(function (ot) {
+        var orow = mk('div', 'home-orphan-row');
+        var nameSpan = mk('span', 'home-orphan-name', ot.name + '（' + STR.state(ot.state) + (ot.enabled ? '' : STR.stateDisabledSuffix) + '）');
+        orow.appendChild(nameSpan);
+        var isRunning = ['live', 'connecting', 'reconnecting', 'starting'].indexOf(ot.state) !== -1;
+        var removeLabel = isRunning ? (STR.homeRemoveRunning || '止めてから削除') : STR.homeRemove;
+        var rBtn = mk('button', 'timer-btn' + (isRunning ? ' danger' : ''), removeLabel, { type: 'button' });
+        if (!can.write || !state.isWindow) rBtn.disabled = true;
+        rBtn.addEventListener('click', function () {
+          var prompt = isRunning
+            ? (STR.homeRemoveConfirmRunning ? STR.homeRemoveConfirmRunning(ot.name) : (ot.name + ' は配信中または接続中です。停止してから OBS から削除します。よいですか。'))
+            : STR.homeRemoveConfirm(ot.name);
+          homeRemoveTargetFlow(ot, {
+            call: call,
+            confirm: function () { return panelWindow(root).confirm(prompt); },
+            notifyError: function (err) {
+              say('home-broadcast-status', STR.homeRemoveError ? STR.homeRemoveError(ot.name, err) : (ot.name + ' の削除に失敗しました。'));
+            },
+            refresh: function () {
+              lastSig = '';
+              refreshFast();
+            }
+          });
+        });
+        orow.appendChild(rBtn);
+        orphansCard.appendChild(orow);
+      });
+      drawer.appendChild(orphansCard);
+    }
+    box.appendChild(drawer);
     mountHomeSlots(false);
   }
   // プラグインの穴（ui.slots）に iframe を置く。home.top は 1 つだけ作って置いたままにし、サイトごとの穴は描き直すたびに置き直す。
@@ -617,14 +1104,14 @@ function initHome() {
     homeFooterMounts.forEach(function (m) { try { m.dispose(); } catch (_) { /* 外したあと */ } });
     homeFooterMounts = [];
     var ready = typeof pluginHost !== 'undefined' && pluginHost && typeof pluginHost.hasSlot === 'function';
-    var top = document.getElementById('home-slot-top');
+    var top = root.querySelector('#home-slot-top');
     if (top && withTop !== false) {
       var want = ready && pluginHost.hasSlot('home.top');
       if (homeTopMount && (!want || !top.firstChild)) { try { homeTopMount.dispose(); } catch (_) { /* 外したあと */ } homeTopMount = null; }
       if (want && !homeTopMount) homeTopMount = pluginHost.mountSlot('home.top', top);
     }
     if (!ready || !pluginHost.hasSlot('home.siteCard.footer')) return;
-    var holes = document.querySelectorAll('[data-plugin-slot="home.siteCard.footer"]');
+    var holes = root.querySelectorAll('[data-plugin-slot="home.siteCard.footer"]');
     for (var i = 0; i < holes.length; i += 1) {
       var m = pluginHost.mountSlot('home.siteCard.footer', holes[i]);
       if (m) homeFooterMounts.push(m);
@@ -633,20 +1120,120 @@ function initHome() {
   // 回線の見張りは開発者モードか上級（V3。manifest は public）
   function isAdvanced() { return typeof uiLevel !== 'undefined' && uiLevel === 'advanced'; }
   function isBasic() { return typeof uiLevel !== 'undefined' && uiLevel === 'basic'; }
+  // 初級と中級は同じホームフォームを使う。中級の追加機能は表示/ツールの
+  // タブから開き、ホームには配信サイトの簡易操作だけを残す。
+  function isSimpleHome() { return isBasic() || (typeof uiLevel !== 'undefined' && uiLevel === 'standard'); }
   var modalKey = '';
+  var skipModeRefreshId = '';
   function modalRow(g) {
     var hit = null;
-    state.sites.forEach(function (r) { if (g.site && r.site === g.site) hit = r; });
-    return { site: g.site, name: g.label, targets: g.targets, autoSlot: 'none', hit: hit };
+    state.sites.forEach(function (r) {
+      if ((g.site && r.site === g.site) || (!g.site && g.label && r.name === g.label)) hit = r;
+    });
+    var map = {};
+    var allT = [];
+    var srcTargets = (hit && hit.targets && hit.targets.length) ? hit.targets : (g.targets || []);
+    srcTargets.forEach(function (t) {
+      if (t && t.id != null && !map[String(t.id)]) {
+        map[String(t.id)] = true;
+        allT.push(t);
+      }
+    });
+    (g.targets || []).forEach(function (t) {
+      if (t && t.id != null && !map[String(t.id)]) {
+        map[String(t.id)] = true;
+        allT.push(t);
+      }
+    });
+    return {
+      site: (hit && hit.site) || g.site || '',
+      name: (hit && hit.name) || g.label || '',
+      targets: allT,
+      autoSlot: hit ? hit.autoSlot : 'none',
+      hit: hit,
+      use: hit ? hit.destEnabled : g.enabled,
+      pluginId: hit ? hit.pluginId : ''
+    };
   }
   function paintModal() {
     var g = state.groups.filter(function (x) { return x.key === modalKey; })[0];
+    if (!g) {
+      var hitSite = state.sites.filter(function (s) { return ('s:' + s.site) === modalKey || s.name === modalKey; })[0];
+      if (hitSite && hitSite.targets.length > 0) {
+        g = { key: modalKey, site: hitSite.site, label: hitSite.name, targets: hitSite.targets, destIds: [], orphanIds: [], state: hitSite.destState, enabled: hitSite.destEnabled };
+      }
+    }
     var modal = el('home-modal');
-    if (!g) { modal.hidden = true; modalKey = ''; return; }
+    if (!g) { closeSiteModal(); return; }
+    var mRow = modalRow(g);
+    if (!mRow.site && (!mRow.targets || mRow.targets.length === 0)) {
+      closeSiteModal();
+      return;
+    }
     var body = el('home-modal-body');
     while (body.firstChild) body.removeChild(body.firstChild);
-    say('home-modal-title', STR.homeSiteSettings(g.label));
-    body.appendChild(detailBlock(modalRow(g), true));
+    say('home-modal-title', STR.homeSiteSettings(mRow.name || g.label));
+
+    var headerBar = mk('div', 'timer-actions home-modal-header-bar');
+    var isLiveOrBusy = g.state === 'live' || g.state === 'connecting';
+    var toggleBtn = mk('button', 'timer-btn' + (isLiveOrBusy ? ' is-streaming' : ' primary'), isLiveOrBusy ? STR.stateStopping : STR.homeStart, { type: 'button' });
+    toggleBtn.disabled = !can.write || !state.controlOn || (g.state === 'stopped' && !g.enabled);
+    toggleBtn.addEventListener('click', function () {
+      toggleGroup(g);
+    });
+    headerBar.appendChild(toggleBtn);
+
+    if (mRow.hit) {
+      var useLabel = mk('label', 'site-send');
+      var useCb = mk('input', '', null, { type: 'checkbox', 'data-modal-use': mRow.site, 'aria-label': mRow.name + ': ' + STR.homeUseDest });
+      useCb.checked = mRow.use;
+      useCb.disabled = !can.write || !state.isWindow || !mRow.targets.length;
+      useCb.addEventListener('change', function () {
+        var on = useCb.checked;
+        if (!on && mRow.targets.some(function (t) { return ['live', 'connecting', 'reconnecting'].indexOf(t.state) !== -1; }) && !panelWindow(root).confirm(STR.homeUnuseConfirm(mRow.name))) {
+          useCb.checked = true;
+          return;
+        }
+        Promise.all(mRow.targets.map(function (tg) { return call('engine.setEnabled', { id: tg.id, enabled: on }); })).then(function () {
+          lastSig = '';
+          refreshFast();
+        }).catch(function () { useCb.checked = !on; });
+      });
+      useLabel.appendChild(useCb);
+      useLabel.appendChild(document.createTextNode(' ' + STR.homeUseDest));
+      headerBar.appendChild(useLabel);
+
+      if (mRow.autoSlot !== 'none') {
+        var slotLabel = mk('label', 'site-send');
+        var slotCb = mk('input', '', null, { type: 'checkbox', 'data-modal-slot': mRow.site, 'aria-label': mRow.name + ': ' + STR.autoSlotLabel });
+        slotCb.checked = mRow.autoSlot === 'on';
+        slotCb.disabled = !can.write || !state.isWindow;
+        slotCb.addEventListener('change', function () {
+          var want = slotCb.checked;
+          if (want && !panelWindow(root).confirm(STR.autoSlotAsk(mRow.name))) { slotCb.checked = false; return; }
+          call('sites.setAutoSlot', { site: mRow.site, enabled: want }).then(function (res) {
+            if (!res || res.ok === false) { slotCb.checked = !want; panelWindow(root).alert(STR.autoSlotErr(res && res.error)); }
+            lastSig = '';
+            refreshFast();
+          }).catch(function () { slotCb.checked = !want; });
+        });
+        slotLabel.appendChild(slotCb);
+        slotLabel.appendChild(document.createTextNode(' ' + STR.autoSlotLabel));
+        headerBar.appendChild(slotLabel);
+      }
+    }
+
+    if (mRow.site) {
+      var addRedoBtn = mk('button', 'timer-btn', STR.homeModalSiteAdd, { type: 'button' });
+      addRedoBtn.addEventListener('click', function () {
+        closeSiteModal();
+        homeOpenSiteAdd(mRow.site);
+      });
+      headerBar.appendChild(addRedoBtn);
+    }
+    body.appendChild(headerBar);
+    body.appendChild(detailBlock(mRow, true));
+
     var foot = el('home-modal-foot');
     while (foot.firstChild) foot.removeChild(foot.firstChild);
     var close = mk('button', 'timer-btn', STR.homeSiteClose, { type: 'button', id: 'home-modal-close' });
@@ -656,20 +1243,223 @@ function initHome() {
   }
   function openSiteModal(g) { modalKey = g.key; paintModal(); }
   function closeSiteModal() { modalKey = ''; keyBoxOpen = {}; el('home-modal').hidden = true; }
+  function paintInlineEditor(force) {
+    var box = el('home-inline-editor');
+    if (!box) return;
+    if (isSimpleHome() || !editorState.mode) {
+      box.hidden = true;
+      while (box.firstChild) box.removeChild(box.firstChild);
+      return;
+    }
+    var doc = panelDocument(root);
+    var ae = doc && doc.activeElement;
+    if (!force && !box.hidden && ae && box.contains(ae) && ae.tagName === 'INPUT') {
+      return;
+    }
+    box.hidden = false;
+    while (box.firstChild) box.removeChild(box.firstChild);
+
+    if (editorState.mode === 'add') {
+      var addHead = mk('div', 'home-inline-head');
+      var addTitleWrap = mk('div', '');
+      addTitleWrap.appendChild(mk('h3', '', STR.homeAddPickerTitle));
+      addTitleWrap.appendChild(mk('p', 'timer-hint', STR.homeAddPickerHint));
+      addHead.appendChild(addTitleWrap);
+      var addClose = mk('button', 'timer-btn', STR.homeInlineBack || STR.homeSiteClose, { type: 'button', id: 'home-inline-close' });
+      addClose.addEventListener('click', function () {
+        editorState = { mode: 'site', key: lastSiteKey };
+        syncEditorSelection();
+        paintButtons();
+        paintInlineEditor(true);
+      });
+      addHead.appendChild(addClose);
+      box.appendChild(addHead);
+
+      var grid = mk('div', 'home-add-grid');
+      (state.sites || []).forEach(function (r) {
+        var card = mk('button', 'home-add-card', null, { type: 'button', 'data-add-site': r.site });
+        card.appendChild(mk('strong', '', r.name));
+        var countText = r.targets && r.targets.length > 0 ? STR.homeAddPickerRegistered(r.targets.length) : STR.homeAddPickerEmpty;
+        card.appendChild(mk('span', '', countText));
+        card.addEventListener('click', function () {
+          editorState = { mode: 'site', key: lastSiteKey };
+          syncEditorSelection();
+          paintButtons();
+          paintInlineEditor(true);
+          homeOpenSiteAdd(r.site);
+        });
+        grid.appendChild(card);
+      });
+      var customCard = mk('button', 'home-add-card', null, { type: 'button', 'data-add-site': '__custom__' });
+      customCard.appendChild(mk('strong', '', STR.homeAddPickerCustom));
+      customCard.appendChild(mk('span', '', STR.homeAddPickerCustomHint));
+      customCard.addEventListener('click', function () {
+        editorState = { mode: 'site', key: lastSiteKey };
+        syncEditorSelection();
+        paintButtons();
+        paintInlineEditor(true);
+        homeOpenSiteAdd('__custom__');
+      });
+      grid.appendChild(customCard);
+      box.appendChild(grid);
+      return;
+    }
+
+    var g = syncEditorSelection();
+    if (!g) {
+      var pickHead = mk('div', 'home-inline-head');
+      pickHead.appendChild(mk('p', 'timer-hint', STR.homeInlinePickHint));
+      box.appendChild(pickHead);
+      return;
+    }
+
+    var mRow = modalRow(g);
+    var head = mk('div', 'home-inline-head');
+    var titleWrap = mk('div', '');
+    titleWrap.appendChild(mk('h3', '', STR.homeInlineEditTitle(mRow.name || g.label)));
+    var statusLabel = g.state === 'live' ? (g.siteLive ? STR.stateLiveWithSite() : STR.stateLive) : (g.state === 'connecting' ? STR.stateConnecting : STR.stateStopped);
+    titleWrap.appendChild(mk('p', 'timer-hint', statusLabel));
+    head.appendChild(titleWrap);
+
+    var headActs = mk('div', 'home-inline-actions');
+    var isLiveOrBusy = g.state === 'live' || g.state === 'connecting';
+    var runBtn = mk('button', 'timer-btn' + (isLiveOrBusy ? ' is-streaming' : ' primary'), isLiveOrBusy ? STR.homeInlineEditStop : STR.homeInlineEditStart, { type: 'button' });
+    runBtn.disabled = !can.write || !state.controlOn || (g.state === 'stopped' && !g.enabled);
+    runBtn.addEventListener('click', function () { toggleGroup(g); });
+    headActs.appendChild(runBtn);
+    head.appendChild(headActs);
+    box.appendChild(head);
+
+    var nonMainTargets = (mRow.targets || []).filter(function (t) { return t && !(t.main === true || t.id === 'main'); });
+    if (nonMainTargets.length > 0 || (mRow.hit && mRow.autoSlot !== 'none') || mRow.site) {
+      var ctrls = mk('div', 'home-inline-controls');
+      if (nonMainTargets.length > 0) {
+        var useLabel = mk('label', 'site-send');
+        var useCb = mk('input', '', null, { type: 'checkbox', 'data-inline-use': mRow.site || g.key, 'aria-label': (mRow.name || g.label) + ': ' + STR.homeInlineUseInclude });
+        useCb.checked = !!mRow.use;
+        useCb.disabled = !can.write || !state.isWindow;
+        useCb.addEventListener('change', function () {
+          var on = useCb.checked;
+          if (!on && nonMainTargets.some(function (t) { return ['live', 'connecting', 'reconnecting'].indexOf(t.state) !== -1; }) && !panelWindow(root).confirm(STR.homeUnuseConfirm(mRow.name || g.label))) {
+            useCb.checked = true;
+            return;
+          }
+          Promise.all(nonMainTargets.map(function (tg) { return call('engine.setEnabled', { id: tg.id, enabled: on }); })).then(function () {
+            lastSig = '';
+            refreshFast();
+          }).catch(function () { useCb.checked = !on; });
+        });
+        useLabel.appendChild(useCb);
+        useLabel.appendChild(document.createTextNode(' ' + STR.homeInlineUseInclude));
+        ctrls.appendChild(useLabel);
+      }
+      if (mRow.hit && mRow.autoSlot !== 'none') {
+        var slotLabel = mk('label', 'site-send');
+        var slotCb = mk('input', '', null, { type: 'checkbox', 'data-inline-slot': mRow.site, 'aria-label': mRow.name + ': ' + STR.autoSlotLabel });
+        slotCb.checked = mRow.autoSlot === 'on';
+        slotCb.disabled = !can.write || !state.isWindow;
+        slotCb.addEventListener('change', function () {
+          var want = slotCb.checked;
+          if (want && !panelWindow(root).confirm(STR.autoSlotAsk(mRow.name))) { slotCb.checked = false; return; }
+          call('sites.setAutoSlot', { site: mRow.site, enabled: want }).then(function (res) {
+            if (!res || res.ok === false) { slotCb.checked = !want; panelWindow(root).alert(STR.autoSlotErr(res && res.error)); }
+            lastSig = '';
+            refreshFast();
+          }).catch(function () { slotCb.checked = !want; });
+        });
+        slotLabel.appendChild(slotCb);
+        slotLabel.appendChild(document.createTextNode(' ' + STR.autoSlotLabel));
+        ctrls.appendChild(slotLabel);
+      }
+      if (mRow.site) {
+        var addRedoBtn = mk('button', 'timer-btn', STR.homeModalSiteAdd, { type: 'button' });
+        addRedoBtn.addEventListener('click', function () {
+          lastSiteKey = g.key;
+          editorState = { mode: 'site', key: g.key };
+          paintButtons();
+          paintInlineEditor(true);
+          homeOpenSiteAdd(mRow.site);
+        });
+        ctrls.appendChild(addRedoBtn);
+      }
+      box.appendChild(ctrls);
+    }
+
+    box.appendChild(detailBlock(mRow, true, { inline: true }));
+
+    if (nonMainTargets.length > 0) {
+      var footer = mk('div', 'home-inline-footer');
+      var linked = nonMainTargets.some(function (t) { return !!(t.linked && t.site); });
+      footer.appendChild(mk('span', 'timer-hint', (linked ? STR.homeInlineLinkedNote : STR.homeInlineUnlinkedNote) + ' · ' + STR.homeInlineSingleHint));
+      if (nonMainTargets.length > 1) {
+        var delAllBtn = mk('button', 'timer-btn danger', STR.homeRemoveAllSite(mRow.name || g.label, nonMainTargets.length), { type: 'button', 'data-act': 'remove-all-inline' });
+        if (!can.write || !state.isWindow) delAllBtn.disabled = true;
+        delAllBtn.addEventListener('click', function () {
+          if (!panelWindow(root).confirm(STR.homeRemoveAllConfirm(mRow.name || g.label, nonMainTargets.length))) return;
+          var chain = Promise.resolve();
+          nonMainTargets.forEach(function (at) {
+            chain = chain.then(function () {
+              return homeRemoveTargetFlow(at, {
+                call: call,
+                confirm: function () { return true; },
+                notifyError: function () {}
+              });
+            });
+          });
+          chain.then(function () {
+            lastSig = '';
+            refreshFast();
+          });
+        });
+        footer.appendChild(delAllBtn);
+      } else {
+        var single = nonMainTargets[0];
+        var isSingleRunning = ['live', 'connecting', 'reconnecting', 'starting'].indexOf(single.state) !== -1;
+        var singleDel = mk('button', 'timer-btn danger', isSingleRunning ? (STR.homeRemoveRunning || '止めてから削除') : STR.homeInlineSingleDelete, { type: 'button', 'data-act': 'remove', 'data-target-id': String(single.id) });
+        if (!can.write || !state.isWindow) singleDel.disabled = true;
+        footer.appendChild(singleDel);
+      }
+      box.appendChild(footer);
+    }
+  }
   function paintButtons() {
     var names = {};
     state.sites.forEach(function (r) { names[r.site] = r.name; });
     state.groups = streamGroups(state.allTargets, names, state.siteLive, state.destRows);
-    if (isBasic()) {
-      // 初級: 押すとそのサイトの設定が開く（開始・停止は上の 2 つのボタンだけ）。最後の「＋」でサイトを足す。
-      streamRenderButtons(el('home-site-buttons'), state.groups, { alwaysOpen: true, onToggle: openSiteModal, onAdd: function () { openPanel('site-add'); } });
+    var tb = el('home-btn-toolbar');
+    var homeModeBtn = el('home-btn-mode');
+    var homeHintEl = el('home-btn-hint');
+    if (isSimpleHome()) {
+      if (tb) tb.hidden = false;
+      if (homeModeBtn) homeModeBtn.hidden = true;
+      if (homeHintEl) homeHintEl.hidden = true;
+      // 初級・中級: 押すとそのサイトの設定が開く。上の「＋ サイトを足す」でも足せる。
+      streamRenderButtons(el('home-site-buttons'), state.groups, { alwaysOpen: true, onToggle: openSiteModal, onAdd: isBasic() ? function () { openPanel('site-add'); } : null });
       return;
     }
-    streamRenderButtons(el('home-site-buttons'), state.groups, { locked: !state.controlOn, onToggle: toggleGroup, stats: state.stats });
+    if (tb) {
+      tb.hidden = false;
+      btnClickMode = 'toggle';
+      if (homeModeBtn) homeModeBtn.hidden = true;
+      if (homeHintEl) {
+        homeHintEl.hidden = false;
+        homeHintEl.textContent = STR.streamToolbarHint;
+      }
+    }
+    syncEditorSelection();
+    streamRenderButtons(el('home-site-buttons'), state.groups, {
+      locked: !state.controlOn,
+      onToggle: toggleGroup,
+      onEdit: openGroupEditor,
+      clickMode: btnClickMode,
+      selectedKey: editorState.mode === 'site' ? editorState.key : '',
+      showCornerInspect: true,
+      stats: state.stats
+    });
   }
   // 配信中のあいだだけ、数秒おきに通信状況（fps・kbps・経過）を読む。読めないときは「配信中」のまま。
   function refreshStats() {
-    if (busyStats || !visible() || document.hidden) return;
+    if (busyStats || !visible() || panelDocument(root).hidden) return;
     var anyLive = state.groups.some(function (g) { return g.state === 'live'; });
     if (!anyLive) { if (Object.keys(state.stats).length) { state.stats = {}; paintButtons(); } return; }
     busyStats = true;
@@ -728,7 +1518,7 @@ function initHome() {
     var off = !state.controlOn || !can.write;
     el('home-start').disabled = off || !state.ids.length;
     var ctlLabel = el('home-obs-control-label');
-    if (ctlLabel) ctlLabel.hidden = isBasic() && state.controlOn; // 初級: 止めてあるときだけ見せる
+    if (ctlLabel) ctlLabel.hidden = isSimpleHome() && state.controlOn; // 初級・中級: 止めてあるときだけ見せる
     var st = el('home-broadcast-status');
     if (!state.controlOn) say('home-broadcast-status', STR.homeNeedObsControl);
     else if (st.textContent === STR.homeNeedObsControl) say('home-broadcast-status', '');
@@ -768,37 +1558,58 @@ function initHome() {
   function paintTitlePluginBar() {
     var bar = el('home-title-plugin-bar');
     if (!bar) return;
+    while (bar.firstChild) bar.removeChild(bar.firstChild);
     var tp = state.titlePlugin;
     var activeSites = state.sites.filter(function (s) { return s.send; });
     if (!activeSites.length) {
-      bar.textContent = '【タイトル変更プラグイン】現在「題名を送る」がオンのサイトはありません（下のサイト一覧でオンにできます）';
+      bar.appendChild(document.createTextNode('【タイトル変更プラグイン】現在「題名を送る」がオンのサイトはありません（下のサイト一覧でオンにできます）'));
       return;
     }
     var resMap = {};
     if (tp && Array.isArray(tp.siteResults)) {
       tp.siteResults.forEach(function (r) { if (r && r.site) resMap[r.site] = r; });
     }
-    var parts = activeSites.map(function (s) {
+    var prefix = (tp && tp.phase === 'sending') ? '【タイトル変更プラグイン: 送信中…】 ' : '【タイトル変更プラグイン同期中】 ';
+    bar.appendChild(document.createTextNode(prefix));
+    activeSites.forEach(function (s, index) {
       var r = resMap[s.site];
       var status = '待機中';
       if (tp && tp.phase === 'sending') status = '送信中…';
+      else if (r && (r.mode === 'shadow' || r.message === 'dry-run')) status = '試験送信';
+      else if (r && r.result === 'unverified') status = '⚠反映未確認';
       else if (r && r.result === 'ok') status = '✓反映済';
       else if (r && (r.message === 'not-configured' || r.message === 'not-configured-timeout')) status = '⚠未設定';
       else if (r && r.result === 'error') status = '×失敗';
       else if (s.configured === false) status = '⚠未設定';
-      return s.name + ': ' + status;
+      if (index) bar.appendChild(document.createTextNode(' ／ '));
+      if (r && r.result === 'error') {
+        var retry = mk('button', 'timer-btn title-sync-retry', s.name + ': ' + status, { type: 'button', title: 'クリックしてタイトル同期を再試行' });
+        retry.addEventListener('click', function () {
+          var apply = el('home-apply');
+          if (apply && !apply.disabled) apply.click();
+        });
+        bar.appendChild(retry);
+      } else {
+        bar.appendChild(document.createTextNode(s.name + ': ' + status));
+      }
     });
-    var prefix = (tp && tp.phase === 'sending') ? '【タイトル変更プラグイン: 送信中…】 ' : '【タイトル変更プラグイン同期中】 ';
-    bar.textContent = prefix + parts.join(' ／ ');
   }
   function paintAll() {
-    paintAlert(); paintTip(); paintObs(); paintSites(); paintButtons(); paintLine(); paintControl(); paintTitlePluginBar();
+    var stopAll = el('home-stop-all');
+    var liveNow = typeof state.liveCount === 'number' && state.liveCount > 0;
+    if (stopAll) {
+      stopAll.classList.toggle('is-streaming', liveNow);
+      stopAll.classList.toggle('is-idle', state.liveCount === 0);
+      stopAll.classList.toggle('is-unknown', state.liveCount == null);
+      stopAll.setAttribute('aria-label', liveNow ? '配信中。全部止める' : '配信していません。全部止める');
+    }
+    paintAlert(); paintTip(); paintObs(); paintSites(); paintButtons(); paintInlineEditor(); paintLine(); paintControl(); paintTitlePluginBar();
     if (modalKey && !Object.keys(keyBoxOpen).some(function (k) { return keyBoxOpen[k]; })) paintModal();
   }
 
   // ----- 読む -----
   function refreshFast() {
-    if (busyFast) return Promise.resolve();
+    if (busyFast || !visible() || panelDocument(root).hidden) return Promise.resolve();
     busyFast = true;
     var mode = { rows: [], targets: [] };
     return Promise.all([
@@ -810,7 +1621,9 @@ function initHome() {
         state.liveCount = s && s.destinations && typeof s.destinations.liveCount === 'number' ? s.destinations.liveCount : null;
         var tf = s && s.timerFanout;
         state.timerAck = tf && tf.reason === 'needs-ack' && Array.isArray(tf.missing) && tf.missing.length ? tf.missing.slice() : null;
-      }).catch(function () {}),
+      }).catch(function () {
+        setTimeout(function () { if (visible() && !panelDocument(root).hidden) refreshFast(); }, 1500);
+      }),
       call('destination.list', {}).then(function (r) {
         state.destRows = r && r.ok === true && Array.isArray(r.destinations) ? r.destinations : [];
         state.siteLive = streamSiteLiveMap(state.destRows);
@@ -819,7 +1632,9 @@ function initHome() {
       call('engine.listTargets').then(function (r) { mode.targets = Array.isArray(r) ? r : []; }).catch(function () {}),
       call('home.getState', {}).then(function (r) {
         if (r && r.ok === true) { state.slots = r.slots || {}; state.alert = r.alert || null; }
-      }).catch(function () {}),
+      }).catch(function () {
+        setTimeout(function () { if (visible() && !panelDocument(root).hidden) refreshFast(); }, 1500);
+      }),
       call('favorites.get', {}).then(function (r) {
         if (r && r.state) {
           state.titlePlugin = r.state;
@@ -832,7 +1647,9 @@ function initHome() {
             ci.value = r.state.category;
           }
         }
-      }).catch(function () {}),
+      }).catch(function () {
+        setTimeout(function () { if (visible() && !panelDocument(root).hidden) refreshFast(); }, 1500);
+      }),
       call('tips.get', {}).then(function (r) {
         if (r && r.ok === true) state.tips = { pending: r.tipPending || '', features: Array.isArray(r.features) ? r.features : [] };
         // 紹介が出るときだけ、機能の一覧から文と開く画面を引く
@@ -840,11 +1657,15 @@ function initHome() {
           return call('features.list', {}).then(function (f) { if (f && f.ok !== false && Array.isArray(f.features)) { state.featureRows = f.features; paintTip(); } }).catch(function () {});
         }
         return null;
-      }).catch(function () {}),
+      }).catch(function () {
+        setTimeout(function () { if (visible() && !panelDocument(root).hidden) refreshFast(); }, 1500);
+      }),
       call('uplink.last', {}).then(function (r) {
         if (r && r.ok === true) state.uplink = r.last || null;
         state.uplinkOff = !!(r && r.ok !== true && r.error === 'unknown-method');
-      }).catch(function () {}),
+      }).catch(function () {
+        setTimeout(function () { if (visible() && !panelDocument(root).hidden) refreshFast(); }, 1500);
+      }),
       (devMode || isAdvanced()) ? call('plugin.signal-monitor.getStatus', {}).then(function (r) { state.watch = r && r.ok !== false ? r : null; }).catch(function () { state.watch = null; }) : Promise.resolve(),
       call('broadcast.status').then(function (r) {
         state.controlOn = !!(r && r.ok !== false && r.mode && r.mode !== 'legacy');
@@ -853,28 +1674,37 @@ function initHome() {
     ]).then(function () {
       state.allTargets = mode.targets;
       state.sites = homeSiteRows(mode.rows, mode.targets);
+      state.orphans = homeOrphanTargets(mode.rows, mode.targets);
       // OBS が止まったか（前に読んだ値と比べる。自動でやり直さない）
       var nowRead = { liveCount: state.liveCount, obs: state.obs };
       if (state.prevLive && obsStoppedNotice(state.prevLive, nowRead, state.lastStopAt, Date.now())) state.obsStopped = true;
       state.prevLive = nowRead;
       paintAll();
+      if (typeof window !== 'undefined' && window.marustPendingSiteEditor) {
+        var pendingEditor = window.marustPendingSiteEditor;
+        window.marustPendingSiteEditor = null;
+        handleOpenSiteEditor(pendingEditor);
+      }
     }).then(function () { busyFast = false; }, function () { busyFast = false; });
   }
   function refreshSlow() {
-    if (busySlow) return;
+    if (busySlow || !visible() || panelDocument(root).hidden) return;
     busySlow = true;
-    call('sites.loginStatus', {}).then(function (r) { state.login = r && r.ok === true && Array.isArray(r.sites) ? r.sites : null; paintSites(); })
-      .catch(function () { state.login = null; })
-      .then(function () { busySlow = false; });
+    Promise.all([
+      call('sites.loginStatus', {}).then(function (r) { state.login = r && r.ok === true && Array.isArray(r.sites) ? r.sites : null; }).catch(function () { state.login = null; }),
+      call('obs.diagnose', {}).then(function (r) { state.obsIssues = r && r.ok === true && Array.isArray(r.issues) ? r.issues : []; }).catch(function () { state.obsIssues = []; })
+    ]).then(function () { paintSites(); paintAlert(); })
+      .then(function () { busySlow = false; }, function () { busySlow = false; });
   }
   function scheduleRefresh() {
+    burst.forEach(clearTimeout); burst = [];
     if (timerEvent) return;
     timerEvent = setTimeout(function () { timerEvent = null; if (visible()) refreshFast(); }, 400);
   }
-  // 押した直後は状態がすぐ変わるので、少しの間だけ読み直す（1・3・6・10 秒後）
+  // 配信操作のあと、イベント欠落に備えた読み直しを1回だけ予約する。
   function afterAction() {
     burst.forEach(clearTimeout);
-    burst = [1000, 3000, 6000, 10000].map(function (ms) { return setTimeout(function () { refreshFast(); }, ms); });
+    burst = [setTimeout(function () { if (visible() && !panelDocument(root).hidden) refreshFast(); }, 3000)];
   }
 
   // ----- 操作 -----
@@ -892,7 +1722,7 @@ function initHome() {
     var g = t ? state.groups.filter(function (x) { return x.targets.indexOf(t) !== -1; })[0] : null;
     if (!t || !g) { say('home-broadcast-status', STR.broadcastRepasteHint); return; }
     keyBoxOpen[String(t.id)] = true;
-    if (isBasic()) { openSiteModal(g); return; }
+    if (isSimpleHome()) { openSiteModal(g); return; }
     if (g.site) openDetails[g.site] = true;
     lastSig = '';
     paintSites();
@@ -918,10 +1748,13 @@ function initHome() {
       .catch(function (err) { say('home-broadcast-status', err && err.message === 'timeout' ? STR.homeBroadcastWait : STR.homeBroadcastFailed); afterAction(); });
   }
   el('home-obs-btn').addEventListener('click', function () { openPanel('obs-connect'); });
-  el('home-site-add').addEventListener('click', function () { openPanel('site-add'); });
+  if (el('home-site-add')) el('home-site-add').addEventListener('click', function () { window.__marustPendingSiteAdd = ''; openPanel('site-add'); });
+  window.addEventListener('marust:home-refresh', function () { refreshFast(); });
   el('home-features-open').addEventListener('click', function () { openPanel('features'); });
   var sitesBox = el('home-sites');
   var modalBox = el('home-modal');
+  var inlineBox = el('home-inline-editor');
+  if (inlineBox) inlineBox.addEventListener('click', function (ev) { onDetailClick(ev, inlineBox); });
   modalBox.addEventListener('click', function (ev) { if (ev.target === modalBox) closeSiteModal(); });
   modalBox.addEventListener('click', function (ev) { onDetailClick(ev, modalBox); });
   sitesBox.addEventListener('click', function (ev) { onDetailClick(ev, sitesBox); });
@@ -941,29 +1774,74 @@ function initHome() {
       return;
     }
     if (act === 'key-save') {
+      if (!target || target.main || tid === 'main' || ['live', 'connecting', 'reconnecting'].indexOf(target.state) !== -1) {
+        say('home-broadcast-status', STR.homeKeyLocked); return;
+      }
       var input = sitesBox.querySelector('[data-key-input="' + tid + '"]');
       var key = input ? input.value.trim() : '';
-      if (!key) return;
-      if (!window.confirm(STR.homeKeySave + ': ' + tname)) return;
+      var serverInput = sitesBox.querySelector('[data-server-input="' + tid + '"]');
+      var settings = homeStreamKeyParams(tid, key, serverInput ? serverInput.value : '');
+      if (!settings.ok) { say('home-broadcast-status', settings.error === 'server' ? STR.homeServerInvalid : STR.homeKeyRequired); return; }
+      if (!panelWindow(root).confirm(STR.homeKeySave + ': ' + tname)) return;
       input.value = '';
-      call('engine.setKey', { id: tid, key: key }).then(function (res) {
-        say('home-broadcast-status', res && res.ok === false ? STR.homeBroadcastFailed : STR.homeKeyDone);
+      if (serverInput) serverInput.value = '';
+      call('engine.setKey', settings.params).then(function (res) {
+        say('home-broadcast-status', res && res.ok === true && !res.dryRun ? STR.homeKeyDone : STR.homeBroadcastFailed);
         lastSig = ''; refreshFast();
       }).catch(function () { say('home-broadcast-status', STR.homeBroadcastFailed); });
       return;
     }
     if (act === 'remove') {
-      if (!window.confirm(STR.homeRemoveConfirm(tname))) return;
-      call('engine.remove', { id: tid }).then(function () { lastSig = ''; closeIfModal(sitesBox); refreshFast(); }).catch(function () {});
+      var isRunning = target && ['live', 'connecting', 'reconnecting', 'starting'].indexOf(target.state) !== -1;
+      var prompt = isRunning
+        ? (STR.homeRemoveConfirmRunning ? STR.homeRemoveConfirmRunning(tname) : (tname + ' は配信中または接続中です。停止してから OBS から削除します。よいですか。'))
+        : STR.homeRemoveConfirm(tname);
+      homeRemoveTargetFlow(target || { id: tid, name: tname }, {
+        call: call,
+        confirm: function () { return panelWindow(root).confirm(prompt); },
+        notifyError: function (err) {
+          var msg = STR.homeRemoveError ? STR.homeRemoveError(tname, err) : (tname + ' の削除に失敗しました（' + String(err || 'error') + '）。');
+          say('home-broadcast-status', msg);
+          var modal = el('home-modal');
+          if (modal && !modal.hidden) panelWindow(root).alert(msg);
+        },
+        refresh: function () {
+          lastSig = '';
+          refreshFast().then(function () { closeIfModal(sitesBox); });
+        }
+      });
       return;
     }
     if (act === 'unlink') {
       var dest = b.getAttribute('data-dest-id');
-      if (!dest || !window.confirm(STR.homeUnlinkConfirm(tname))) return;
-      call('engine.unlink', { destinationId: dest }).then(function () { lastSig = ''; closeIfModal(sitesBox); refreshFast(); }).catch(function () {});
+      if (!dest || !panelWindow(root).confirm(STR.homeUnlinkConfirm(tname))) return;
+      call('engine.unlink', { destinationId: dest }).then(function () {
+        lastSig = '';
+        refreshFast().then(function () { closeIfModal(sitesBox); });
+      }).catch(function () {});
     }
   }
-  function closeIfModal(box) { if (box === modalBox) closeSiteModal(); }
+  function closeIfModal(box) {
+    if (box === modalBox) {
+      if (modalKey) {
+        var g = state.groups.filter(function (x) { return x.key === modalKey; })[0];
+        if (!g) {
+          var hitSite = state.sites.filter(function (s) { return ('s:' + s.site) === modalKey || s.name === modalKey; })[0];
+          if (hitSite && hitSite.targets.length > 0) {
+            g = { key: modalKey, site: hitSite.site, label: hitSite.name, targets: hitSite.targets, destIds: [], orphanIds: [], state: hitSite.destState, enabled: hitSite.destEnabled };
+          }
+        }
+        var mRow = g ? modalRow(g) : null;
+        if (!g || (!mRow.site && (!mRow.targets || mRow.targets.length === 0))) {
+          closeSiteModal();
+        } else {
+          paintModal();
+        }
+      } else {
+        closeSiteModal();
+      }
+    }
+  }
   sitesBox.addEventListener('change', function (ev) {
     var t = ev.target;
     if (!t || !can.write) return;
@@ -972,7 +1850,7 @@ function initHome() {
       var siteNow = sitesBox.querySelector('[data-main-site]');
       call('destination.setMain', { use: !!(useNow && useNow.checked), site: siteNow ? siteNow.value : '' }).then(function (res) {
         state.mainMsg = res && res.ok === true ? '' : (res && res.error === 'streaming' ? STR.mainOutputLocked : STR.mainOutputError(res && res.error));
-        lastSig = ''; refreshFast(); afterAction();
+        lastSig = ''; refreshFast();
       }).catch(function () { state.mainMsg = STR.mainOutputError('failed'); lastSig = ''; refreshFast(); });
       return;
     }
@@ -980,19 +1858,25 @@ function initHome() {
       var id = t.getAttribute('data-home-send');
       var want = t.checked;
       var named = state.sites.filter(function (r) { return r.pluginId === id; })[0];
-      if (want && confirmLiveWanted && !window.confirm(STR.homeSendConfirm(named ? named.name : id))) { t.checked = false; return; }
+      if (want && confirmLiveWanted && !panelWindow(root).confirm(STR.homeSendConfirm(named ? named.name : id))) { t.checked = false; return; }
+      if (!want) skipModeRefreshId = id;
       call('sites.setSend', { id: id, send: want, confirmName: want ? id : undefined }).then(function (res) {
-        if (!res || res.ok === false) { t.checked = !want; window.alert(STR.sendSwitchError(res && res.error)); }
+        if (!res || res.ok === false) { skipModeRefreshId = ''; t.checked = !want; panelWindow(root).alert(STR.sendSwitchError(res && res.error)); return; }
+        if (!want) {
+          state.sites.forEach(function (row) { if (row.pluginId === id) row.send = false; });
+          paintSites(); paintTitlePluginBar();
+          return;
+        }
         refreshFast();
-      }).catch(function () { t.checked = !want; });
+      }).catch(function () { skipModeRefreshId = ''; t.checked = !want; });
     } else if (t.getAttribute('data-home-autoslot')) {
       var slotSite = t.getAttribute('data-home-autoslot');
       var slotWant = t.checked;
       var slotRow = state.sites.filter(function (r) { return r.site === slotSite; })[0];
       var slotName = slotRow ? slotRow.name : slotSite;
-      if (slotWant && !window.confirm(STR.autoSlotAsk(slotName))) { t.checked = false; return; }
+      if (slotWant && !panelWindow(root).confirm(STR.autoSlotAsk(slotName))) { t.checked = false; return; }
       call('sites.setAutoSlot', { site: slotSite, enabled: slotWant }).then(function (res) {
-        if (!res || res.ok === false) { t.checked = !slotWant; window.alert(STR.autoSlotErr(res && res.error)); }
+        if (!res || res.ok === false) { t.checked = !slotWant; panelWindow(root).alert(STR.autoSlotErr(res && res.error)); }
         refreshFast();
       }).catch(function () { t.checked = !slotWant; });
     } else if (t.getAttribute('data-home-dest')) {
@@ -1002,9 +1886,9 @@ function initHome() {
       state.sites.forEach(function (r) { if (r.site === site) row = r; });
       if (!row) return;
       // 配信中のサイトの「使う」を外すと、その配信先は止まり、対象からも外れる。確かめてから。
-      if (!on && row.destState !== 'none' && row.destState !== 'stopped' && !window.confirm(STR.homeUnuseConfirm(row.name))) { t.checked = true; return; }
+      if (!on && row.destState !== 'none' && row.destState !== 'stopped' && !panelWindow(root).confirm(STR.homeUnuseConfirm(row.name))) { t.checked = true; return; }
       Promise.all(row.targets.map(function (tg) { return call('engine.setEnabled', { id: tg.id, enabled: on }); })).then(function (rs) {
-        if (rs.some(function (r) { return r && r.ok === false; })) { t.checked = !on; window.alert(STR.sendSwitchError('failed')); }
+        if (rs.some(function (r) { return r && r.ok === false; })) { t.checked = !on; panelWindow(root).alert(STR.sendSwitchError('failed')); }
         refreshFast();
       }).catch(function () { t.checked = !on; });
     }
@@ -1014,7 +1898,7 @@ function initHome() {
     var stopIt = cb.checked; // チェック＝止める（使わない）
     if (!state.isWindow || !can.write) { cb.checked = !stopIt; return; }
     call('obs.setControl', { enabled: !stopIt }).then(function (res) {
-      if (!res || res.ok === false) { cb.checked = !stopIt; window.alert(STR.sendSwitchError(res && res.error)); }
+      if (!res || res.ok === false) { cb.checked = !stopIt; panelWindow(root).alert(STR.sendSwitchError(res && res.error)); }
       refreshFast();
     }).catch(function () { cb.checked = !stopIt; });
   });
@@ -1049,7 +1933,7 @@ function initHome() {
   el('home-start').addEventListener('click', function () {
     if (!state.controlOn || !can.write) return;
     if (!state.ids.length) { say('home-broadcast-status', STR.homeNoTargets); return; }
-    if (!window.confirm(STR.homeStartConfirm(state.groups.filter(function (g) { return g.enabled; }).map(function (g) { return g.label; }).join('、')))) return;
+    if (!panelWindow(root).confirm(STR.homeStartConfirm(state.groups.filter(function (g) { return g.enabled; }).map(function (g) { return g.label; }).join('、')))) return;
     say('home-broadcast-status', STR.homeBroadcastWait);
     failedCtl.clear();
     state.obsStopped = false; paintAlert();
@@ -1095,20 +1979,25 @@ function initHome() {
   if (hubApi() && hubApi().subscribe) {
     hubApi().subscribe(function (msg) {
       if (msg && msg.name === 'broadcast.stopped') state.lastStopAt = Date.now();
+      if (msg && msg.name === 'site.trouble' && msg.payload && msg.payload.kind === 'login-expired') notifyLoginExpired(msg.payload);
+      if (msg && msg.name === 'modes.changed') {
+        var changedId = msg.payload && typeof msg.payload.id === 'string' ? msg.payload.id : '';
+        if (skipModeRefreshId && changedId === skipModeRefreshId) { skipModeRefreshId = ''; return; }
+        loadFrame();
+      }
       if (msg && HOME_EVENTS.indexOf(msg.name) !== -1) scheduleRefresh();
-      if (msg && msg.name === 'modes.changed') loadFrame();
     });
   }
   refreshFast();
   refreshSlow();
   loadFrame();
   // 起動直後は OBS・プラグインがまだ揃っていないことがあるので、最初だけ少し早めに読み直す
-  [2000, 5000, 9000].forEach(function (ms) { setTimeout(function () { refreshFast(); refreshSlow(); }, ms); });
-  setInterval(function () { if (visible() && !document.hidden) refreshFast(); }, HOME_FAST_MS);
-  setInterval(refreshStats, 3000);
-  setInterval(function () { if (visible() && !document.hidden) refreshSlow(); }, HOME_SLOW_MS);
+  setTimeout(function () { if (visible() && !panelDocument(root).hidden) refreshFast(); }, 3000);
+  setInterval(function () { if (visible() && !panelDocument(root).hidden) refreshFast(); }, HOME_FAST_MS);
+  setInterval(function () { if (visible() && !panelDocument(root).hidden) refreshStats(); }, 3000);
+  setInterval(function () { if (visible() && !panelDocument(root).hidden) refreshSlow(); }, HOME_SLOW_MS);
 }
 
-if (typeof module === 'object' && module.exports) module.exports = { homeSiteRows: homeSiteRows, obsStoppedNotice: obsStoppedNotice, homeMainOutputView: homeMainOutputView, homeMainOutputLabel: homeMainOutputLabel, homeApplyResultSentence: homeApplyResultSentence };
+if (typeof module === 'object' && module.exports) module.exports = { homeSiteRows: homeSiteRows, homeOrphanTargets: homeOrphanTargets, obsStoppedNotice: obsStoppedNotice, homeMainOutputView: homeMainOutputView, homeMainOutputLabel: homeMainOutputLabel, homeApplyResultSentence: homeApplyResultSentence, homeStreamKeyParams: homeStreamKeyParams, homeStreamUrlField: homeStreamUrlField, homeRemoveTargetFlow: homeRemoveTargetFlow, homeOpenSiteAdd: homeOpenSiteAdd };
 
 if (typeof registerPanel === 'function') registerPanel('home', initHome);

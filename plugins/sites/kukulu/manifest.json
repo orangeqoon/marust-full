@@ -2,7 +2,7 @@
   "id": "kukulu",
   "name": "kukulu",
   "category": "destination",
-  "version": "0.1.0",
+  "version": "0.1.5",
   "tier": "standard",
   "manifestVersion": 2,
   "runtime": "inproc",

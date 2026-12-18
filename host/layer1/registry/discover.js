@@ -270,10 +270,16 @@ function createDiscover(S) {
     if (source !== 'user' && !community) scanSites(path.join(root, 'sites'), source, author);
   }
 
+  let skipExistingOnRegister = false;
+
   function register(rec) {
     const registerable = rec.status === 'accepted' || rec.status === 'listed-not-started' || rec.status === 'data';
     // 同じ id はセットが勝つ。セットの同じ id が版（coreApi）などで読み込まれなくても、自分で足したものに席を譲らない（計画 C・C2-2）。
     const setHasId = rec.source === 'user' && records.some((other) => other.source === 'set' && other.id === rec.id);
+    const sameEntryExists = skipExistingOnRegister && records.some((other) => other.id === rec.id && other.dir === rec.dir && other.source === rec.source);
+    if (skipExistingOnRegister && ((registerable && (byId.has(rec.id) || setHasId)) || sameEntryExists)) {
+      return;
+    }
     if (registerable && (byId.has(rec.id) || setHasId)) {
       rec.status = 'skip';
       rec.reason = 'id-collision-skipped';
@@ -377,6 +383,24 @@ function createDiscover(S) {
     return snapshot();
   }
 
+  function discoverNew() {
+    if (!st.loaded) return [];
+    const beforeLen = records.length;
+    skipExistingOnRegister = true;
+    try {
+      setRoots.forEach((row) => scanRoot(row.dir, row.source, row.community, row.author));
+      scanRoot(externalRoot, 'user');
+    } finally {
+      skipExistingOnRegister = false;
+    }
+    const added = records.slice(beforeLen);
+    if (added.length > 0) {
+      setModeKeys(records.filter((rec) => rec.modeKey && byId.get(rec.id) === rec).map((rec) => [rec.id, rec.modeKey]));
+      pruneSiblings();
+    }
+    return added;
+  }
+
   return {
     readManifestFile,
     validate,
@@ -385,7 +409,8 @@ function createDiscover(S) {
     siteRecords,
     snapshot,
     pruneSiblings,
-    discover
+    discover,
+    discoverNew
   };
 }
 

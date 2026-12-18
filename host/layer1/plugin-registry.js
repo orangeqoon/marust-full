@@ -115,6 +115,8 @@ function createRegistry(options) {
   const obsRead = typeof opts.obsRead === 'function' ? opts.obsRead : null;
   // 配信全体の開始・停止だけの口。obsControl(action) は Promise。使えるかどうか（obs-engine が live か）は渡す側が決める。
   const obsControl = typeof opts.obsControl === 'function' ? opts.obsControl : null;
+  // OBS の変化を受け取る購読口。obsSubscribe(eventName, handler) は解除関数を返す。
+  const obsSubscribe = typeof opts.obsSubscribe === 'function' ? opts.obsSubscribe : null;
 
   const logBoxes = new Map();
 
@@ -234,7 +236,7 @@ function createRegistry(options) {
 
   // 部品どうしの呼び合い（S.fn）。部品を作った順に関数が入る
   const fn = {};
-  const S = { opts, st, fn, logger, runner, setRoots, setFrom, setEnvMissing, builtinRoot, externalRoot, authorRoot, communityRoot, rootOf, core, records, byId, events, overlayHub, secretProvider, modeFor, tierFor, devModeFor, bootContext, bootResults, NO_PORT, sessionsNow, appInfo, openExternalImpl, keysPort, NO_CHAT, chatNow, obsRead, obsControl, logBoxes, portWarned, portOf, portHit, log, boxLog, recLog, noteRefused, logsOf, setLastError, inactiveSession, ensureDataDir, dataDirName, freezeDeep, manifestCopy, isController, isChatSource, sourceOf, getRunning, dataPlugins };
+  const S = { opts, st, fn, logger, runner, setRoots, setFrom, setEnvMissing, builtinRoot, externalRoot, authorRoot, communityRoot, rootOf, core, records, byId, events, overlayHub, secretProvider, modeFor, tierFor, devModeFor, bootContext, bootResults, NO_PORT, sessionsNow, appInfo, openExternalImpl, keysPort, NO_CHAT, chatNow, obsRead, obsControl, obsSubscribe, logBoxes, portWarned, portOf, portHit, log, boxLog, recLog, noteRefused, logsOf, setLastError, inactiveSession, ensureDataDir, dataDirName, freezeDeep, manifestCopy, isController, isChatSource, sourceOf, getRunning, dataPlugins };
   Object.assign(fn, createContext(S));
   Object.assign(fn, createDiscover(S));
   Object.assign(fn, createWiring(S));

@@ -5,18 +5,21 @@
   "tags": [
     "Googleカレンダー"
   ],
-  "version": "1.0.0",
+  "version": "1.2.8",
   "tier": "advanced",
   "manifestVersion": 2,
   "runtime": "inproc",
-  "main": "index.js",
+  "main": "runtime.js",
   "kind": "integration",
   "provides": [
     "session.recorder@1",
     "ui.panel@1"
   ],
   "subscribes": [
-    "session.*"
+    "session.*",
+    "plugin.dataChanged",
+    "stream.metadata.changed",
+    "auth.reauthCompleted"
   ],
   "secrets": [
     "google.oauth"
@@ -36,7 +39,11 @@
   ],
   "actions": {
     "getStatus": "read",
-    "flushQueue": "write"
+    "flushQueue": "write",
+    "getRecords": "read",
+    "retrySession": "write",
+    "getSettings": "read",
+    "setSettings": "write"
   },
   "panels": [
     {
@@ -47,6 +54,7 @@
   ],
   "coreApi": 2,
   "needs": [
+    "events.emit",
     "secrets",
     "storage",
     "api.register"

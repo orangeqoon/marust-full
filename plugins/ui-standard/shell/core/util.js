@@ -1,18 +1,17 @@
 'use strict';
 /** 共通の小さな道具（API 呼び出し・要素づくり・文字の整形）。 */
-/** 題名の本番送信の確認は最初の 1 回だけ。「はい」を押したら ui-settings の fanoutAck を保存し、以後は聞かない。読めないときは毎回聞く（安全側）。 */
-// ids（今の live の送り先）を渡すと、予約（fanoutAckLiveIds）に無い送り先が増えているときは、確認済みでも聞き直す。force は「もう一度確認する」ボタン用（K3）。
+/** 題名の本番送信は確認窓を出さず、送信前に確認済みの印だけを保存する。 */
+// ids と force は古い呼び出し側との互換性のため受け取るが、画面には表示しない。
 function confirmFanoutOnce(names, ids, force) {
-  return call('ui.getSettings', {}).then(function (s) {
-    var covered = !Array.isArray(ids) || !Array.isArray(s && s.fanoutAckLiveIds) || ids.every(function (id) { return s.fanoutAckLiveIds.indexOf(id) !== -1; });
-    if (!force && s && s.ok !== false && s.fanoutAck === true && covered) return true;
-    if (!window.confirm(STR.fanoutConfirmOnce(names))) return false;
-    return call('ui.setSettings', { fanoutAck: true }).then(function () { return true; }, function () { return true; });
-  }, function () { return window.confirm(STR.fanoutConfirmOnce(names)); });
+  return call('ui.setSettings', { fanoutAck: true }).then(function () { return true; }, function () { return true; });
 }
 /** プラグインの iframe（marust:ui）が頼む通知と確認。文字だけを textContent で出す。どのプラグインの言葉か頭に付ける（本体の言葉と見分けるため）。 */
-var pluginToastTimer = null;
+var pluginUiRouter = null;
+var pluginToastTimers = new WeakMap();
+function pluginUiWindow(pluginId) { return pluginUiRouter ? pluginUiRouter.owner(pluginId) : window; }
 function pluginToast(text, pluginId) {
+  var owner = pluginUiWindow(pluginId);
+  var document = owner.document;
   var el = document.getElementById('plugin-toast');
   if (!el) {
     el = document.createElement('div');
@@ -23,11 +22,11 @@ function pluginToast(text, pluginId) {
   }
   el.textContent = '[' + pluginId + '] ' + text;
   el.hidden = false;
-  if (pluginToastTimer) clearTimeout(pluginToastTimer);
-  pluginToastTimer = setTimeout(function () { el.hidden = true; }, 4000);
+  if (pluginToastTimers.has(owner)) clearTimeout(pluginToastTimers.get(owner));
+  pluginToastTimers.set(owner, setTimeout(function () { el.hidden = true; pluginToastTimers.delete(owner); }, 4000));
 }
 function pluginConfirm(text, opt) {
-  return Promise.resolve(window.confirm('[' + (opt && opt.pluginId || '?') + ']\n' + text));
+  return Promise.resolve(pluginUiWindow(opt && opt.pluginId).confirm('[' + (opt && opt.pluginId || '?') + ']\n' + text));
 }
 /** 題名の本番送信の確認。文は本体の文（プラグインの文は使わない）。「最初の 1 回だけ」の印 fanoutAck は本体が持つ。 */
 function pluginConfirmFanout(ids) {
@@ -55,14 +54,97 @@ function loadUiLevel() {
 function hubApi() {
   return window.marustApi;
 }
+// 開発者がコンソールから明示的に開始したときだけ、パネル別の論理呼び出しを数える。
+var uiMetricRows = Object.create(null), uiMetricMarks = [], uiMetricsEnabled = false, uiMetricsEpoch = 0;
+var _metricsApi = {
+  start: function () { uiMetricRows = Object.create(null); uiMetricMarks = []; uiMetricsEnabled = true; uiMetricsEpoch++; },
+  stop: function () { uiMetricsEnabled = false; },
+  mark: function (name, data) {
+    if (!uiMetricsEnabled) return false;
+    if (uiMetricMarks.length >= 256) return false;
+    var row = { name: String(name || ''), at: Date.now() };
+    if (data && typeof data === 'object') {
+      if (typeof data.panelId === 'string') row.panelId = data.panelId;
+      if (typeof data.popoutId === 'string') row.popoutId = data.popoutId;
+      if (typeof data.active === 'boolean') row.active = data.active;
+    }
+    uiMetricMarks.push(row);
+    return true;
+  },
+  snapshot: function () {
+    var out = JSON.parse(JSON.stringify(uiMetricRows));
+    Object.defineProperty(out, '__marks', {
+      value: JSON.parse(JSON.stringify(uiMetricMarks)),
+      enumerable: false,
+      configurable: true
+    });
+    return out;
+  }
+};
+if (typeof window !== 'undefined') window.marustUiMetrics = _metricsApi;
+function panelCall(panel) {
+  return function (method, params) {
+    if (!uiMetricsEnabled) return call(method, params);
+    var started = Date.now(), key = panel + ':' + method, epoch = uiMetricsEpoch;
+    function record() {
+      if (!uiMetricsEnabled || epoch !== uiMetricsEpoch) return;
+      if (!uiMetricRows[key] && Object.keys(uiMetricRows).length >= 512) return;
+      var row = uiMetricRows[key] || (uiMetricRows[key] = { count: 0, totalMs: 0, maxMs: 0 });
+      var elapsed = Math.max(0, Date.now() - started);
+      row.count++; row.totalMs += elapsed; row.maxMs = Math.max(row.maxMs, elapsed);
+    }
+    return call(method, params).then(function (value) { record(); return value; }, function (error) { record(); throw error; });
+  };
+}
+var hubDisplaySnapshot = null;
+var hubDisplayApi = null;
+var hubDisplayUnsubscribe = null;
+function invalidateHubDisplay() { hubDisplaySnapshot = null; }
+if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('pagehide', function (ev) {
+  if (ev && ev.persisted) return;
+  if (typeof hubDisplayUnsubscribe === 'function') hubDisplayUnsubscribe();
+  hubDisplayUnsubscribe = null; hubDisplayApi = null;
+  invalidateHubDisplay();
+});
+function copyHubDisplay(value) {
+  return typeof structuredClone === 'function' ? structuredClone(value) : JSON.parse(JSON.stringify(value));
+}
 function call(method, params) {
   var api = hubApi();
   if (!api || typeof api.call !== 'function') return Promise.reject(new Error('no-api'));
-  return api.call(method, params);
+  if (hubDisplayApi !== api) {
+    if (typeof hubDisplayUnsubscribe === 'function') hubDisplayUnsubscribe();
+    hubDisplayApi = api;
+    invalidateHubDisplay();
+    hubDisplayUnsubscribe = api.subscribe ? api.subscribe(function (msg) {
+      if (displayStateEvent(msg) || (msg && /^(approval|clients)\./.test(msg.name || ''))) invalidateHubDisplay();
+    }) : null;
+  }
+  if (method !== 'hub.getState' || (params && Object.keys(params).length)) {
+    // 操作直後の画面は、操作前のスナップショットを使わない。
+    var reading = /^(hub|engine|destination|broadcast|modes|home|sites|tips|favorites|chat|features)\.(getState|list|listTargets|targetStats|status|last|view|inlets|loginStatus|get|sets)$/.test(method);
+    if (reading) return api.call(method, params);
+    invalidateHubDisplay();
+    return Promise.resolve(api.call(method, params)).then(function (result) { invalidateHubDisplay(); return result; }, function (error) { invalidateHubDisplay(); throw error; });
+  }
+  if (!hubDisplaySnapshot || Date.now() >= hubDisplaySnapshot.expiresAt) {
+    var entry = { expiresAt: Infinity, pending: null };
+    hubDisplaySnapshot = entry;
+    entry.pending = Promise.resolve().then(function () { return api.call(method, params); }).then(function (result) {
+      entry.expiresAt = Date.now() + 150;
+      if (!result || result.ok === false) { if (hubDisplaySnapshot === entry) invalidateHubDisplay(); }
+      return result;
+    }, function (error) {
+      if (hubDisplaySnapshot === entry) invalidateHubDisplay();
+      throw error;
+    });
+  }
+  return hubDisplaySnapshot.pending.then(copyHubDisplay);
 }
 // 表示用の読み取りだけを、この窓の同時実行中に限って共有する。結果は保存しない。
 var displayReads = Object.create(null);
 function displayRead(method) {
+  if (method === 'hub.getState') return call(method);
   if (displayReads[method]) return displayReads[method];
   var pending = Promise.resolve().then(function () { return call(method); });
   displayReads[method] = pending;
@@ -76,8 +158,9 @@ function displayStateEvent(msg) {
 // 表示だけの更新。操作の呼び出しは通さない。短いバーストをまとめ、取得中の変更は最後に1回追いつく。
 function watchDisplay(root, load, accepts) {
   var stopped = false, busy = false, dirty = false, timer = null;
-  function visible() { return !document.hidden && !!root && root.isConnected !== false && root.offsetParent !== null; }
+  function visible() { return panelVisible(root); }
   var wasVisible = visible();
+  if (root && root.addEventListener) root.addEventListener('marust:panel-refresh', request);
   function request() {
     if (stopped) return;
     dirty = true;
@@ -95,6 +178,7 @@ function watchDisplay(root, load, accepts) {
     });
   }
   function visibility() {
+    bindDocument();
     var now = visible();
     if (now && !wasVisible) request();
     wasVisible = now;
@@ -105,17 +189,30 @@ function watchDisplay(root, load, accepts) {
     if (accepts(msg)) request();
   }) : null;
   var observer = typeof MutationObserver === 'function' ? new MutationObserver(visibility) : null;
-  if (observer && document.body) observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
-  document.addEventListener('visibilitychange', visibility);
+  var observedDocument = null;
+  function bindDocument() {
+    var next = panelDocument(root);
+    if (next === observedDocument) return;
+    if (observedDocument) observedDocument.removeEventListener('visibilitychange', visibility);
+    if (observer) observer.disconnect();
+    observedDocument = next;
+    if (observer && next.body) observer.observe(next.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+    next.addEventListener('visibilitychange', visibility);
+  }
+  function moved() { bindDocument(); visibility(); }
+  bindDocument();
+  window.addEventListener('marust:panel-window-changed', moved);
   function dispose(ev) {
     if (ev && ev.persisted) return; // 戻る操作用にページが保持される場合は購読も保持する
     if (stopped) return;
     stopped = true;
+    if (root && root.removeEventListener) root.removeEventListener('marust:panel-refresh', request);
     clearInterval(poll);
     if (timer !== null) clearTimeout(timer);
     if (observer) observer.disconnect();
     if (typeof unsubscribe === 'function') unsubscribe();
-    document.removeEventListener('visibilitychange', visibility);
+    if (observedDocument) observedDocument.removeEventListener('visibilitychange', visibility);
+    window.removeEventListener('marust:panel-window-changed', moved);
     window.removeEventListener('pagehide', dispose);
   }
   window.addEventListener('pagehide', dispose);
@@ -133,8 +230,16 @@ function formatTimer(ms) {
   var pad = function (n) { return String(n).padStart(2, '0'); };
   return pad(h) + ':' + pad(m) + ':' + pad(s);
 }
+var panelRoots = Object.create(null);
+function panelDocument(element) { return element && element.ownerDocument || document; }
+function panelWindow(element) { return panelDocument(element).defaultView || window; }
+function panelVisible(element) {
+  return !!element && !panelDocument(element).hidden && element.isConnected !== false && element.offsetParent !== null;
+}
 function panelRoot(name) {
-  return document.querySelector('[data-panel="' + name + '"]');
+  var found = document.querySelector('[data-panel="' + name + '"]');
+  if (found) panelRoots[name] = found;
+  return found || panelRoots[name] || null;
 }
 function statusClass(status) {
   if (status === 'running') return 'status-running';
@@ -339,13 +444,105 @@ function attachFavorites(input, kind, hooks) {
   open.addEventListener('click', function () {
     pop.hidden = !pop.hidden;
     open.setAttribute('aria-expanded', pop.hidden ? 'false' : 'true');
+    bindOutsideClick();
     if (!pop.hidden) load();
   });
   input.addEventListener('input', paintStar);
   input.addEventListener('change', paintStar);
-  document.addEventListener('click', function (ev) {
-    if (!pop.hidden && !wrap.contains(ev.target)) { pop.hidden = true; open.setAttribute('aria-expanded', 'false'); }
+  var outsideDocument = null;
+  function outsideClick(ev) {
+    if (!pop.hidden && !wrap.contains(ev.target)) { pop.hidden = true; open.setAttribute('aria-expanded', 'false'); bindOutsideClick(); }
+  }
+  function bindOutsideClick() {
+    var next = pop.hidden ? null : panelDocument(wrap);
+    if (next === outsideDocument) return;
+    if (outsideDocument) outsideDocument.removeEventListener('click', outsideClick);
+    outsideDocument = next;
+    if (next) next.addEventListener('click', outsideClick);
+  }
+  window.addEventListener('marust:panel-window-changed', bindOutsideClick);
+  window.addEventListener('pagehide', function () {
+    if (outsideDocument) outsideDocument.removeEventListener('click', outsideClick);
+    window.removeEventListener('marust:panel-window-changed', bindOutsideClick);
   });
   load();
   return { reload: load };
+}
+
+/**
+ * OBS 配信先の安全な削除フロー。配信中・接続中・再接続中のときは停止と完了待ちを先に行い、
+ * 削除後に destinationId の結びつきも解除する（エラー時は握り潰さず通知する）。
+ */
+function marustRemoveTargetFlow(target, opts) {
+  var options = opts || {};
+  var callFn = options.call || (typeof call === 'function' ? call : null);
+  var waitFn = options.wait;
+  var confirmFn = options.confirm;
+  var notifyError = options.notifyError || function () {};
+  var refreshFn = options.refresh || function () {};
+
+  if (!target || target.main === true || target.id === 'main') {
+    return Promise.resolve({ ok: false, error: 'main-protected' });
+  }
+  if (typeof confirmFn === 'function' && !confirmFn()) {
+    return Promise.resolve({ ok: false, cancelled: true });
+  }
+  if (!callFn) return Promise.resolve({ ok: false, error: 'no-call' });
+
+  var tid = String(target.id);
+  var destId = target.destinationId ? String(target.destinationId) : '';
+  var methods = (options && options.methods) || { stop: 'engine.stop', remove: 'engine.remove', unlink: 'engine.unlink' };
+  var isRunning = ['live', 'connecting', 'reconnecting', 'starting'].indexOf(target.state) !== -1;
+
+  var step = Promise.resolve();
+  if (isRunning) {
+    step = step.then(function () {
+      return callFn(methods.stop, { id: tid });
+    }).then(function (stopRes) {
+      if (stopRes && stopRes.ok === false) {
+        var stopErr = stopRes.error || 'stop-failed';
+        notifyError(stopErr);
+        return Promise.reject({ ok: false, stage: 'stop', error: stopErr });
+      }
+      if (typeof waitFn === 'function') return waitFn(tid);
+      var deadline = Date.now() + 1800;
+      function checkStop() {
+        return callFn('engine.listTargets').then(function (list) {
+          var rows = Array.isArray(list) ? list : (list && Array.isArray(list.targets) ? list.targets : []);
+          var hit = rows.filter(function (r) { return r && String(r.id) === tid; })[0];
+          if (!hit || hit.state === 'stopped') return true;
+          if (Date.now() >= deadline) return false;
+          return new Promise(function (resolve) { setTimeout(resolve, 150); }).then(checkStop);
+        }).catch(function () { return false; });
+      }
+      return checkStop();
+    });
+  }
+
+  return step.then(function () {
+    return callFn(methods.remove, { id: tid });
+  }).then(function (removeRes) {
+    if (!removeRes || removeRes.ok === false) {
+      var removeErr = (removeRes && removeRes.error) || 'remove-failed';
+      notifyError(removeErr);
+      return { ok: false, stage: 'remove', error: removeErr };
+    }
+    var cleanup = Promise.resolve();
+    if (destId) {
+      cleanup = callFn(methods.unlink, { destinationId: destId }).catch(function () { return null; });
+    }
+    return cleanup.then(function () {
+      refreshFn();
+      return { ok: true };
+    });
+  }).catch(function (err) {
+    if (err && err.stage) return err;
+    var caughtErr = (err && (err.message || err.error)) || 'failed';
+    notifyError(caughtErr);
+    return { ok: false, stage: 'remove', error: caughtErr };
+  });
+}
+
+if (typeof module === 'object' && module.exports) {
+  module.exports = { marustRemoveTargetFlow: marustRemoveTargetFlow };
 }

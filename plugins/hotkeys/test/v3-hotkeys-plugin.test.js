@@ -28,7 +28,7 @@ async function test(name, fn) {
     const m = JSON.parse(fs.readFileSync(path.join(DIR, 'manifest.json'), 'utf8'));
     ['category', 'for', 'tags', 'owns'].forEach((k) => delete m[k]); (m.panels || []).forEach((panel) => { ['aliases', 'dock', 'dockOrder', 'menu'].forEach((k) => delete panel[k]); }); // 名乗り（計画 X）は、この「決め」の対象に入れない（x0 と manifest-claims の試験が見る）
     assert.deepStrictEqual(m, {
-      id: 'hotkeys', name: 'ホットキー', version: '1.1.0', manifestVersion: 2, runtime: 'inproc', main: 'index.js', kind: 'ui',
+      id: 'hotkeys', name: 'ホットキー', version: '1.1.5', manifestVersion: 2, runtime: 'inproc', main: 'index.js', kind: 'ui',
       feature: { label: 'ホットキー', hint: 'キーを押して、配信の開始・停止や非常停止などを呼べます（丸ストが後ろにあっても効きます）', level: 'standard', activation: 'live', group: 'hotkeys', order: 90, openPanel: 'plugin:hotkeys:main' },
       provides: ['ui.panel@1'], panels: [{ name: 'main', title: 'ホットキー', file: 'ui/panel.html' }], ui: { relay: ['hotkeys.save'] },
       defaultMode: 'legacy', audience: 'public', stability: 'stable', tier: 'standard',

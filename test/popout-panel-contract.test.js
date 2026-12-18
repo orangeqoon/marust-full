@@ -1,0 +1,12 @@
+'use strict';
+const assert=require('assert'),path=require('path');
+const {check,withPanelState,addScript}=require('../cli/panel-state-support');
+const root=path.resolve(__dirname,'..');
+const result=check(root);
+assert.ok(result.panels>0);
+assert.deepStrictEqual(result.failures,[],'Every declared panel must ship the current state helper: '+result.failures.join(', '));
+const generated=Object.fromEntries(withPanelState([['plugins/example/ui/panel.html','<!doctype html><head></head><body></body>']]));
+assert.ok(generated['plugins/example/ui/panel-state.js']);
+assert.match(addScript('<div>fragment</div>'),/src="panel-state.js"/,'fragments cannot silently miss helper');
+assert.match(generated['plugins/example/ui/panel.html'],/src="panel-state.js"/);
+console.log('popup contract: '+result.panels+' panels / '+result.plugins+' plugins and generated template PASS');

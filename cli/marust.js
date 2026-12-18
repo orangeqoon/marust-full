@@ -15,7 +15,7 @@ const readline = require('readline');
 const { WebSocket } = require('ws');
 
 const HOST_HEADER = '127.0.0.1:18770';
-const USAGE = '使い方: marust pair | status | destinations | start <配信先> | stop <配信先> | go <配信先...> --yes | preflight [配信先...] | halt <配信先...> --yes | session show|start <題名>|pause|resume|end | say <本文> --sites a,b --yes | stop-all | call <メソッド名> [JSON か key=値…] | describe | doctor | shadow-report [--days N] [--site X] [--json] | plugin reload <id>|--all | plugin logs <id> [--n 50] | plugin status <id> | ui reload [all|theme|plugin:<id>] | restart --yes';
+const USAGE = '使い方: marust pair | status | destinations | start <配信先> | stop <配信先> | go <配信先...> --yes | preflight [配信先...] | halt <配信先...> --yes | session show|start <題名>|pause|resume|end | say <本文> --sites a,b --yes | thumbnail enable --yes | thumbnail file <画像パス> --yes | stop-all | call <メソッド名> [JSON か key=値…] | describe | doctor | shadow-report [--days N] [--site X] [--json] | plugin reload <id>|--all | plugin logs <id> [--n 50] | plugin status <id> | plugin mode <id> <legacy|shadow|live> [--yes] | ui reload [all|theme|plugin:<id>] | restart --yes';
 
 function stateDir() {
   if (process.env.SCRIPTS_STATE) return path.resolve(process.env.SCRIPTS_STATE);
@@ -103,6 +103,9 @@ function timeoutFor(method, params) {
     const list = params && Array.isArray(params.destinationIds) ? params.destinationIds : [];
     const count = list.length > 0 ? list.length : 1;
     return Math.min(count, 20) * 180000 + 20000;
+  }
+  if (method === 'thumbnail.applyFile' || method === 'thumbnailMode.enable') {
+    return 60000;
   }
   return 10000;
 }
@@ -400,6 +403,17 @@ function buildCallCommand(args) {
 }
 
 function buildDevCommand(cmd, args, flags) {
+  if (cmd === 'thumbnail') {
+    if (args[0] === 'enable') {
+      if (!flags.yes) return { error: 'サムネイル機能を有効にするには --yes が必要です' };
+      return { method: 'thumbnailMode.enable', params: { confirmName: 'thumbnail' } };
+    }
+    if (args[0] === 'file' && args[1]) {
+      if (!flags.yes) return { error: '画像を反映するには --yes が必要です' };
+      return { method: 'thumbnail.applyFile', params: { file: args[1] } };
+    }
+    return { error: 'thumbnail は enable または file <画像パス> --yes です' };
+  }
   if (cmd === 'plugin') {
     const sub = args[0];
     if (sub === 'reload') {
@@ -417,7 +431,20 @@ function buildDevCommand(cmd, args, flags) {
       }
       return { method: sub === 'logs' ? 'plugin.logs' : 'plugin.status', params: params };
     }
-    return { error: 'plugin は reload、logs、status です' };
+    if (sub === 'mode') {
+      const id = args[1];
+      const mode = args[2];
+      if (!id || (mode !== 'legacy' && mode !== 'shadow' && mode !== 'live')) {
+        return { error: 'plugin mode <id> <legacy|shadow|live> [--yes] です' };
+      }
+      if (mode === 'live' && !flags.yes) {
+        return { error: 'live にするには --yes が必要です' };
+      }
+      const params = { id: id, mode: mode };
+      if (mode === 'live') params.confirmName = id;
+      return { method: 'modes.set', params: params };
+    }
+    return { error: 'plugin は reload、logs、status、mode です' };
   }
   if (cmd === 'ui') {
     if (args[0] !== 'reload') return { error: 'ui は reload です' };
@@ -452,6 +479,10 @@ function printResult(method, result, flags) {
   }
   if (method === 'plugin.status') {
     console.log(formatPluginStatus(result));
+    return;
+  }
+  if (method === 'modes.set') {
+    console.log((result && result.id ? result.id : '') + ' -> ' + (result && result.mode ? result.mode : ''));
     return;
   }
   if (method === 'ui.reload') {
@@ -734,9 +765,9 @@ async function invoke(method, params, flags) {
       process.exit(result.error === 'forbidden' ? 3 : 1);
     }
     client.close();
-  } catch (_) {
-    try { client.close(); } catch (err) { /* already closed */ }
-    console.error('応答がありません');
+  } catch (err) {
+    try { client.close(); } catch (closeErr) { /* already closed */ }
+    console.error(err && err.message === 'timeout' ? '時間切れです' : '応答がありません');
     process.exit(1);
   }
 }

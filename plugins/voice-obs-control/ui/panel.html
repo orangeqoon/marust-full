@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>音声OBS操作</title>
+  <style>
+    body {
+      font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+      background: #141821;
+      color: #e6ebf5;
+      margin: 12px;
+      font-size: 13px;
+    }
+    .card {
+      background: #1b2130;
+      border: 1px solid #2d374d;
+      border-radius: 6px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    h1 { font-size: 15px; margin: 0 0 8px; }
+    h2 { font-size: 13px; margin: 0 0 8px; color: #a9b5cc; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .badge {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      background: #252d3f;
+      border: 1px solid #35415a;
+      color: #b4c0d6;
+    }
+    .badge.ok { background: #163a28; color: #6ee7a8; border-color: #238636; }
+    button {
+      background: #273247;
+      color: #e6ebf5;
+      border: 1px solid #3a4866;
+      border-radius: 4px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    input[type="text"] {
+      background: #111622;
+      color: #e6ebf5;
+      border: 1px solid #33405b;
+      border-radius: 4px;
+      padding: 5px 8px;
+      min-width: 220px;
+    }
+    ul { list-style: none; padding: 0; margin: 0; }
+    li {
+      padding: 4px 0;
+      border-bottom: 1px solid #252e42;
+      font-size: 12px;
+    }
+    .muted { color: #8c98b0; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>音声OBS操作 (voice-obs-control)</h1>
+    <div class="row">
+      <span id="badge-mode" class="badge">mode: -</span>
+      <span id="badge-count" class="badge">コマンド: -</span>
+      <span id="badge-ailink" class="badge">AI返答連動: -</span>
+    </div>
+    <div class="row" style="margin-top:8px;">
+      <button id="btn-refresh" type="button">再読込</button>
+      <button id="btn-reload-csv" type="button">CSV 再読込</button>
+      <button id="btn-check-ai" type="button">AI返答 今すぐ確認</button>
+    </div>
+    <div id="status-msg" class="muted" style="margin-top:6px;"></div>
+  </div>
+
+  <div class="card">
+    <h2>合言葉マッチ確認</h2>
+    <div class="row">
+      <input id="preview-input" type="text" placeholder="例: ちんカメラ消して">
+      <button id="btn-preview" type="button">テスト照合</button>
+    </div>
+    <div id="preview-result" class="muted" style="margin-top:6px;"></div>
+  </div>
+
+  <div class="card">
+    <h2>最近のログ</h2>
+    <ul id="log-list"></ul>
+  </div>
+
+  <script src="./panel.js"></script>
+</body>
+</html>

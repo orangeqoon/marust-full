@@ -1,0 +1,57 @@
+{
+  "manifestVersion": 2,
+  "id": "voice-app-control",
+  "name": "音声アプリ操作",
+  "version": "0.1.0",
+  "category": "tool",
+  "tags": ["音声操作", "アプリ起動", "再生", "ゆかコネ"],
+  "tier": "advanced",
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "ui",
+  "audience": "public",
+  "stability": "beta",
+  "defaultMode": "legacy",
+  "coreApi": 2,
+  "feature": {
+    "label": "音声アプリ操作",
+    "hint": "ゆかコネ等の音声認識で、PCアプリの起動・終了や音楽プレイヤーの再生・一時停止を操作します。",
+    "level": "advanced",
+    "activation": "live",
+    "group": "voice",
+    "order": 65,
+    "openPanel": "plugin:voice-app-control:main"
+  },
+  "provides": ["ui.panel@1"],
+  "requires": [],
+  "subscribes": ["plugin.dataChanged"],
+  "needs": ["storage", "events.emit", "logger"],
+  "actions": {
+    "getState": "read",
+    "listCommands": "read",
+    "matchPreview": "read",
+    "getLogs": "read",
+    "detectRunning": "read",
+    "saveCommands": "write",
+    "upsertCommand": "write",
+    "deleteCommand": "write",
+    "toggleEnabled": "write",
+    "testCommand": "write",
+    "importCsv": "write"
+  },
+  "panels": [
+    {
+      "name": "main",
+      "title": "音声アプリ操作",
+      "file": "ui/panel.html",
+      "menu": {
+        "key": "voice-app-control",
+        "title": "音声アプリ操作…",
+        "desc": "声でアプリを起動・終了したり、MediaMonkey / MusicBee の再生・一時停止を操作します。",
+        "order": 65,
+        "in": "tools",
+        "min": "advanced"
+      }
+    }
+  ]
+}

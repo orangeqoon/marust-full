@@ -609,17 +609,17 @@ async function main() {
     assert.strictEqual(numbered.wrote(), false);
   });
 
-  await test('SOOP は Cookie か capture が無いと外に出ない', async () => {
-    const cookiesOnly = boot(createSiteSoop, 'site-soop', {
-      secrets: { 'cookies.soop-main': { u_s: COOKIE } },
+  await test('SOOP は Cookie なし・capture のみ・enabled:false だと外に出ない', async () => {
+    const noCookies = boot(createSiteSoop, 'site-soop', {
+      secrets: {},
       fetch: async function fetch() { throw new Error('fetched'); }
     });
-    assert.strictEqual(await cookiesOnly.api.isConfigured(), false);
-    assert.deepStrictEqual(await cookiesOnly.api.updateMetadata({ title: 'Hello' }, {}), {
+    assert.strictEqual(await noCookies.api.isConfigured(), false);
+    assert.deepStrictEqual(await noCookies.api.updateMetadata({ title: 'Hello' }, {}), {
       ok: false,
       error: 'not-configured'
     });
-    assert.strictEqual(cookiesOnly.calls.length, 0);
+    assert.strictEqual(noCookies.calls.length, 0);
     const captureOnly = boot(createSiteSoop, 'site-soop', {
       secrets: { 'capture.soop-main.soop-save': soopCapture() },
       fetch: async function fetch() { throw new Error('fetched'); }
@@ -690,9 +690,145 @@ async function main() {
     const bad = await rejected.api.updateMetadata({ title: 'Hello' }, {});
     assert.deepStrictEqual(bad, { ok: false, error: 'bad-response' });
     assert.ok(JSON.stringify(bad).indexOf(COOKIE) === -1);
+    const negRejected = boot(createSiteSoop, 'site-soop', {
+      secrets: {
+        'cookies.soop-main': { u_s: COOKIE },
+        'capture.soop-main.soop-save': soopCapture()
+      },
+      fetch: async function fetch() { return response(200, { result: -1, msg: COOKIE }); }
+    });
+    const negBad = await negRejected.api.updateMetadata({ title: 'Hello' }, {});
+    assert.deepStrictEqual(negBad, { ok: false, error: 'bad-response' });
+    assert.ok(JSON.stringify(negBad).indexOf(COOKIE) === -1);
     const panel = await rejected.api.actions.getStatus({}, rejected.ctx);
     assert.ok(JSON.stringify(panel).indexOf(COOKIE) === -1);
     assert.ok(JSON.stringify(panel).indexOf(HEADER) === -1);
+  });
+
+  await test('SOOP は配信情報APIのキャプチャを保存先として扱わず settings 取得から /broad/setting に保存する', async () => {
+    const settingsPayload = {
+      is_password: 0,
+      broad_info: {
+        title: 'old',
+        category: '5',
+        hashtags: '#tag',
+        broad_grade: 0,
+        broad_hidden: 0,
+        broad_tune_out: 0,
+        paid_promotion: 0,
+        strm_lang_type: 'ja_JP',
+        broad_pwd: '',
+        is_wait: 'N',
+        waiting_time: 10,
+        water_mark: 1,
+        broad_ending_msg: 'bye'
+      }
+    };
+    const twoStepFetch = async function fetch(url) {
+      if (String(url).indexOf('/broad/pc/external-device/settings') !== -1) {
+        return response(200, settingsPayload);
+      }
+      if (String(url).indexOf('/broad/setting') !== -1) {
+        return response(200, { result: 1, msg: 'Success' });
+      }
+      throw new Error('must-not-send: ' + url);
+    };
+    const env = boot(createSiteSoop, 'site-soop', {
+      secrets: {
+        'cookies.soop-main': { u_s: COOKIE },
+        'capture.soop-main.soop-save': soopCapture({
+          url: 'https://live.sooplive.com/afreeca/player_live_api.php?bjid=test'
+        })
+      },
+      fetch: twoStepFetch
+    });
+    assert.strictEqual(await env.api.isConfigured(), true);
+    assert.deepStrictEqual(await env.api.updateMetadata({ title: 'Hello' }, {}), { ok: true });
+    assert.strictEqual(env.calls.length, 2);
+    assert.ok(env.calls.every((c) => c.url.indexOf('player_live_api.php') === -1));
+    assert.strictEqual(env.calls[0].url, 'https://api-broadcast.sooplive.com/broad/pc/external-device/settings');
+    assert.strictEqual(env.calls[0].init.method, 'GET');
+    assert.strictEqual(env.calls[1].url, 'https://api-broadcast.sooplive.com/broad/setting');
+    assert.strictEqual(env.calls[1].init.method, 'POST');
+    const sent = qs.parse(env.calls[1].init.body);
+    assert.strictEqual(sent.title, 'Hello');
+    assert.strictEqual(sent.category_no, '5');
+    assert.strictEqual(sent.hashtags, '#tag');
+    assert.strictEqual(sent.ending_msg, 'bye');
+
+    const cookiesOnly = boot(createSiteSoop, 'site-soop', {
+      secrets: { 'cookies.soop-main': { u_s: COOKIE } },
+      fetch: twoStepFetch
+    });
+    assert.strictEqual(await cookiesOnly.api.isConfigured(), true);
+    assert.deepStrictEqual(await cookiesOnly.api.updateMetadata({ title: 'CookieOnly' }, {}), { ok: true });
+    assert.strictEqual(cookiesOnly.calls.length, 2);
+    assert.strictEqual(qs.parse(cookiesOnly.calls[1].init.body).title, 'CookieOnly');
+  });
+
+  await test('SOOP の checkAuth は読み取り専用で設定疎通を返し秘密と題名を出さない', async () => {
+    const okEnv = boot(createSiteSoop, 'site-soop', {
+      secrets: { 'cookies.soop-main': { u_s: COOKIE } },
+      fetch: async function fetch(url) {
+        assert.strictEqual(url, 'https://api-broadcast.sooplive.com/broad/pc/external-device/settings');
+        return response(200, {
+          is_password: 0,
+          broad_info: {
+            title: 'old',
+            category: '5',
+            hashtags: '',
+            broad_grade: 0,
+            broad_hidden: 0,
+            broad_tune_out: 0,
+            paid_promotion: 0,
+            strm_lang_type: 'ko_KR',
+            broad_pwd: 'pw',
+            is_wait: 'N',
+            waiting_time: 10,
+            water_mark: 1,
+            broad_ending_msg: ''
+          }
+        });
+      }
+    });
+    const okRes = await okEnv.api.actions.checkAuth({}, okEnv.ctx);
+    assert.deepStrictEqual(okRes, {
+      ok: true,
+      configured: true,
+      auth: 'ok',
+      status: 200,
+      hasCapture: false,
+      hasSettingsTemplate: true
+    });
+    assert.strictEqual(JSON.stringify(okRes).indexOf(COOKIE), -1);
+    assert.strictEqual(JSON.stringify(okRes).indexOf('old'), -1);
+
+    const unauthEnv = boot(createSiteSoop, 'site-soop', {
+      secrets: { 'cookies.soop-main': { u_s: COOKIE } },
+      fetch: async function fetch() { return response(401, ''); }
+    });
+    assert.deepStrictEqual(await unauthEnv.api.actions.checkAuth({}, unauthEnv.ctx), {
+      ok: true,
+      configured: true,
+      auth: 'unauthorized',
+      status: 401,
+      hasCapture: false,
+      hasSettingsTemplate: false
+    });
+
+    const missingEnv = boot(createSiteSoop, 'site-soop', {
+      secrets: {},
+      fetch: async function fetch() { throw new Error('fetched'); }
+    });
+    assert.deepStrictEqual(await missingEnv.api.actions.checkAuth({}, missingEnv.ctx), {
+      ok: true,
+      configured: false,
+      auth: 'missing',
+      status: 0,
+      hasCapture: false,
+      hasSettingsTemplate: false
+    });
+    assert.strictEqual(missingEnv.calls.length, 0);
   });
 
   await test('空の題名はどのサイトも送らない', async () => {

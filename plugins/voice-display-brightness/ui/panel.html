@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>音声ディスプレイ明るさ操作</title>
+  <script src="panel-state.js"></script>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <section class="panel-card">
+    <div class="header-row">
+      <h1>音声ディスプレイ明るさ操作</h1>
+      <div class="header-controls">
+        <span id="mode-badge" class="badge badge-legacy">モード: legacy</span>
+        <button id="enabled-btn" type="button" class="toggle-on" aria-pressed="true">音声受付: ON</button>
+        <button id="probe-btn" type="button">モニター再確認</button>
+        <button id="refresh-btn" type="button">再読込</button>
+      </div>
+    </div>
+    <div class="sub-row">
+      <span id="voice-status">音声入力 (voice-inlet): 待機中</span>
+      <span id="last-applied">直近の適用: -</span>
+      <span id="perm-status"></span>
+    </div>
+  </section>
+
+  <div id="mode-banner" class="banner banner-warn" role="status" hidden></div>
+  <div id="error-banner" class="banner banner-warn" role="alert" hidden></div>
+
+  <section class="panel-card">
+    <h2>合言葉の例（決定論的ルールのみ・誤爆防止）</h2>
+    <ul class="hint-list">
+      <li>「ディスプレイ明るさ変更 90%」「ディスプレイ明るさ変更　９０％」</li>
+      <li>「画面の明るさ 50パーセント」「モニター明度 30」「ディスプレイの明るさ九十%」</li>
+      <li>「ディスプレイ」「画面」「モニター」＋「明るさ」「明度」「輝度」＋ 0〜100 の数値が揃ったときのみ反応します。</li>
+    </ul>
+  </section>
+
+  <section class="panel-card">
+    <h2>手動変更・テスト</h2>
+    <div class="slider-row">
+      <input id="manual-slider" type="range" class="grow" min="0" max="100" step="1" value="50">
+      <span id="manual-slider-label" class="slider-value">50%</span>
+      <button id="manual-apply-btn" type="button" class="primary">この明るさに変更</button>
+    </div>
+    <div class="preset-row">
+      <button type="button" class="preset-btn" data-percent="10">10%</button>
+      <button type="button" class="preset-btn" data-percent="30">30%</button>
+      <button type="button" class="preset-btn" data-percent="50">50%</button>
+      <button type="button" class="preset-btn" data-percent="70">70%</button>
+      <button type="button" class="preset-btn" data-percent="90">90%</button>
+      <button type="button" class="preset-btn" data-percent="100">100%</button>
+    </div>
+    <div id="manual-result" class="preview-result" aria-live="polite"></div>
+  </section>
+
+  <section class="panel-card">
+    <h2>設定・発話照合テスト</h2>
+    <div class="settings-grid">
+      <label class="inline-label">変更対象
+        <select id="setting-scope">
+          <option value="all">対応する全モニター</option>
+          <option value="primary">メインモニターのみ</option>
+        </select>
+      </label>
+      <label class="inline-label">最低明るさ下限(%)
+        <input id="setting-min" type="number" min="0" max="50" step="1" value="5">
+      </label>
+      <label class="inline-label">重複抑止(秒)
+        <input id="setting-dedupe" type="number" min="0" max="60" step="0.5" value="1.5">
+      </label>
+      <label class="inline-label">発話有効(秒)
+        <input id="setting-max-age" type="number" min="0" max="300" step="1" value="30">
+      </label>
+      <button id="save-settings-btn" type="button">設定を保存</button>
+    </div>
+    <div class="toolbar-row" style="margin-top: 10px;">
+      <input id="preview-input" type="text" class="grow" placeholder="発話テキストを入力（例: ディスプレイ明るさ変更 90%）" autocomplete="off">
+      <button id="preview-btn" type="button">照合を試す</button>
+    </div>
+    <div id="preview-result" class="preview-result" aria-live="polite"></div>
+  </section>
+
+  <section class="panel-card">
+    <h2>接続モニター状態</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>デバイス</th>
+            <th>種別</th>
+            <th>主</th>
+            <th>対応</th>
+            <th>範囲 (Raw)</th>
+            <th>現在</th>
+            <th>状態 / 備考</th>
+          </tr>
+        </thead>
+        <tbody id="monitors-tbody">
+          <tr><td colspan="7" class="empty-cell">「モニター再確認」を押すと状態を取得します</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel-card">
+    <h2>実行ログ</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>時刻</th>
+            <th>発話 / 操作</th>
+            <th>要求</th>
+            <th>適用</th>
+            <th>結果</th>
+            <th>詳細</th>
+          </tr>
+        </thead>
+        <tbody id="logs-tbody">
+          <tr><td colspan="6" class="empty-cell">ログはまだありません</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <script src="bridge.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

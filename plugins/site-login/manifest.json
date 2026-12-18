@@ -8,7 +8,7 @@
   "tags": [
     "ログイン"
   ],
-  "version": "1.0.0",
+  "version": "1.0.2",
   "tier": "standard",
   "manifestVersion": 2,
   "runtime": "inproc",
@@ -31,7 +31,11 @@
     "api.call",
     "api.register",
     "peers",
-    "secrets"
+    "secrets",
+    "events.emit"
+  ],
+  "subscribes": [
+    "site.trouble"
   ],
   "peers": {
     "methods": [
@@ -48,7 +52,8 @@
   "api": {
     "namespaces": [
       "auth",
-      "sites"
+      "sites",
+      "calendar"
     ],
     "calls": [
       "sites.loginFacts"

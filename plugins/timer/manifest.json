@@ -5,7 +5,7 @@
   "tags": [
     "タイマー"
   ],
-  "version": "1.0.0",
+  "version": "1.1.11",
   "tier": "standard",
   "manifestVersion": 2,
   "runtime": "inproc",
@@ -32,13 +32,61 @@
     "startPreset": "write",
     "stop": "write",
     "reset": "write",
-    "setTitle": "write"
+    "setTitle": "write",
+    "setGhostHud": "write",
+    "historyList": "read",
+    "historySummary": "read",
+    "historyCsv": "read",
+    "historySettings": "read",
+    "historySetSettings": "write",
+    "historyDelete": "write",
+    "historyArchives": "read",
+    "historyArchiveCsv": "read",
+    "historyRetry": "write",
+    "historyCalendarSettings": "read",
+    "historySetCalendarSettings": "write"
+  },
+  "subscribes": [
+    "plugin.dataChanged",
+    "auth.reauthCompleted",
+    "stream.metadata.changed"
+  ],
+  "api": {
+    "calls": [
+      "plugin.gcal.getRecords",
+      "plugin.gcal.retrySession",
+      "plugin.gcal.getSettings",
+      "plugin.gcal.setSettings",
+      "plugin.site-twitch.getStatus"
+    ]
   },
   "panels": [
     {
       "name": "clock",
       "title": "タイマー",
-      "file": "ui/clock.html"
+      "file": "ui/clock.html",
+      "menu": {
+        "key": "timer",
+        "title": "タイマー",
+        "desc": "カウントダウン・カウントアップと配信時間を操作します。",
+        "order": 60,
+        "in": "tools",
+        "min": "advanced",
+        "orDev": false
+      }
+    },
+    {
+      "name": "history",
+      "title": "タイマー履歴",
+      "file": "ui/history.html",
+      "menu": {
+        "key": "timer-history",
+        "title": "タイマー履歴",
+        "in": "tools",
+        "order": 61,
+        "min": "advanced",
+        "orDev": false
+      }
     }
   ],
   "overlays": [
@@ -51,15 +99,32 @@
         "elapsedSec",
         "mode",
         "state",
-        "title"
+        "title",
+        "category"
       ]
     }
   ],
   "defaultMode": "legacy",
+  "ui": {
+    "relay": [
+      "hub.fanout"
+    ]
+  },
   "coreApi": 2,
   "needs": [
+    "events.emit",
     "overlay",
     "sessions",
-    "storage"
-  ]
+    "storage",
+    "api.call"
+  ],
+  "ui": {
+    "relay": [
+      "auth.reauthStart",
+      "auth.reauthStatus",
+      "auth.calendarStatus",
+      "favorites.add",
+      "favorites.remove"
+    ]
+  }
 }

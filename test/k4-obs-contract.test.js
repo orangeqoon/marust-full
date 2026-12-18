@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { createObsLocalEngine, REQUIRED } = require('../host/core/engine/obs-local');
+const { createStateStore } = require('../host/core/state-store');
 const { EVENTS } = require('../host/core/events');
 const { READ_VENDOR, WRITE_VENDOR, EMERGENCY_VENDOR, classifyRequest } = require('../host/core/engine/obs-connection');
 
@@ -350,6 +351,36 @@ async function main() {
     await new Promise((r) => setTimeout(r, 250));
     assert.strictEqual(engine.status().supported, true);
     assert.strictEqual(engine.status().apiVersion, 3);
+    engine.shutdown();
+  });
+
+  await test('setEnabled・linkDestination が snapshot() のみを持つ実 StateStore の destination.enabled を同期する', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'marust-k4-store-'));
+    const store = createStateStore({
+      core: {
+        STATE_DIR: dir,
+        atomicWriteJsonSync: (file, body) => {
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, JSON.stringify(body), 'utf8');
+        }
+      },
+      logger() {}
+    });
+    const client = fakeObs();
+    client.targets.set('t1', { id: 't1', name: 'yt', protocol: 'RTMP', state: 'stopped', enabled: false });
+    const { engine } = makeEngine(client, { store });
+    await engine.connect();
+    await engine.whenReady();
+    const linked = engine.linkDestination({ destinationId: 'youtube-main', targetId: 't1', site: 'youtube', accountId: 'main', enabled: false });
+    assert.strictEqual(linked.ok, true);
+    assert.strictEqual(store.snapshot().destinations[0].enabled, false);
+    assert.strictEqual((await engine.setEnabled('t1', true)).ok, true);
+    assert.strictEqual(store.snapshot().destinations[0].enabled, true);
+    assert.strictEqual((await engine.setEnabled('t1', false)).ok, true);
+    assert.strictEqual(store.snapshot().destinations[0].enabled, false);
+    const relinked = engine.linkDestination({ destinationId: 'youtube-main', targetId: 't1', site: 'youtube', accountId: 'main' });
+    assert.strictEqual(relinked.ok, true);
+    assert.strictEqual(relinked.destination.enabled, false);
     engine.shutdown();
   });
 

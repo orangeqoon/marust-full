@@ -1,0 +1,76 @@
+{
+  "manifestVersion": 2,
+  "id": "music-link-reply",
+  "name": "BGMリンク返信",
+  "version": "0.1.1",
+  "category": "comment",
+  "tags": [
+    "BGM",
+    "コメント",
+    "MusicBee",
+    "MediaMonkey",
+    "SoundCloud",
+    "KHInsider"
+  ],
+  "tier": "standard",
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "ui",
+  "audience": "public",
+  "stability": "beta",
+  "defaultMode": "live",
+  "coreApi": 2,
+  "feature": {
+    "label": "BGMリンク返信",
+    "hint": "視聴者がコメント欄で !bgm や !song 等を送ると、再生中の曲情報とリンクを有効な配信サイトへ返信します（既定: 全サイト、設定で元サイトのみへ切替可）。",
+    "level": "standard",
+    "activation": "live",
+    "group": "comment",
+    "order": 45,
+    "openPanel": "plugin:music-link-reply:main"
+  },
+  "provides": [
+    "ui.panel@1"
+  ],
+  "subscribes": [
+    "chat.message",
+    "plugin.dataChanged"
+  ],
+  "peers": {
+    "methods": [
+      "sendComment"
+    ]
+  },
+  "timeouts": {
+    "onEvent": 20000
+  },
+  "needs": [
+    "events.subscribe",
+    "peers",
+    "storage",
+    "events.emit",
+    "logger"
+  ],
+  "actions": {
+    "getState": "read",
+    "lookupNowPlaying": "read",
+    "previewCommand": "read",
+    "saveSettings": "write",
+    "toggleEnabled": "write",
+    "testReply": "write"
+  },
+  "panels": [
+    {
+      "name": "main",
+      "title": "BGMリンク返信",
+      "file": "ui/panel.html",
+      "menu": {
+        "key": "music-link-reply",
+        "title": "BGMリンク返信…",
+        "desc": "視聴者コメントの !bgm 等に反応し、再生中楽曲の情報とリンクを有効な配信サイトへ返します。",
+        "order": 45,
+        "in": "tools"
+      }
+    }
+  ]
+}

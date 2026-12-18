@@ -1,0 +1,67 @@
+{
+  "manifestVersion": 2,
+  "id": "voice-chrome-stt",
+  "name": "音声認識 (Chrome)",
+  "version": "0.1.0",
+  "category": "tool",
+  "tags": [
+    "音声認識",
+    "Chrome",
+    "WebSpeech",
+    "ゆかコネ",
+    "voice"
+  ],
+  "tier": "advanced",
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "ui",
+  "audience": "public",
+  "stability": "beta",
+  "defaultMode": "legacy",
+  "coreApi": 2,
+  "feature": {
+    "label": "音声認識 (Chrome)",
+    "hint": "専用プロファイルの Chrome (Web Speech API) で音声を認識し、voice-inlet やゆかコネ NEO へ低遅延で配信します。",
+    "level": "advanced",
+    "activation": "live",
+    "group": "voice",
+    "order": 60,
+    "openPanel": "plugin:voice-chrome-stt:main"
+  },
+  "provides": [
+    "ui.panel@1"
+  ],
+  "requires": [],
+  "needs": [
+    "storage",
+    "events.emit",
+    "logger"
+  ],
+  "actions": {
+    "getStatus": "read",
+    "getRecent": "read",
+    "getSettings": "read",
+    "checkYukaconeConflict": "read",
+    "start": "write",
+    "stop": "write",
+    "restartChrome": "write",
+    "saveSettings": "write",
+    "reconnectYukacone": "write",
+    "testEmit": "write"
+  },
+  "panels": [
+    {
+      "name": "main",
+      "title": "音声認識 (Chrome)",
+      "file": "ui/panel.html",
+      "menu": {
+        "key": "voice-chrome-stt",
+        "title": "音声認識 (Chrome)…",
+        "desc": "Chrome Web Speech API による音声認識と voice-inlet / ゆかコネ連携を管理します。",
+        "order": 60,
+        "in": "tools",
+        "min": "advanced"
+      }
+    }
+  ]
+}

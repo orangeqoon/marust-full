@@ -10,21 +10,33 @@
 const { createFanout } = require('./lib/fanout');
 const { createFavorites } = require('./lib/favorites');
 const { createTitleState } = require('./lib/title-state');
+const { KNOWN_SITES, LANG_MODES, createSiteRulesStore, resolveTitlesForSites } = require('./lib/site-titles');
+const { createTitleTranslator } = require('./lib/title-translator');
 
 let fan = null;
 let titleState = null;
+let siteRules = null;
+let translator = null;
+let lastSiteTitles = null;
 
 function token(value) {
   return typeof value === 'string' && /^[a-z0-9-]{1,40}$/.test(value) ? value : 'failed';
 }
 
 module.exports = {
-  load(ctx) {
+  load(ctx, options) {
+    const opts = options || {};
+    siteRules = createSiteRulesStore({ dir: ctx.dataDir });
+    translator = opts.translator || createTitleTranslator({ logger: ctx.logger });
+    lastSiteTitles = null;
     fan = createFanout({
       peers: ctx.peers,
       bus: ctx.bus,
       logger: ctx.logger,
-      audit: ctx.audit
+      audit: ctx.audit,
+      siteRules: siteRules,
+      translator: translator,
+      onSiteTitles: (map) => { lastSiteTitles = map; }
     });
     titleState = createTitleState({
       dir: ctx.dataDir,
@@ -95,15 +107,42 @@ module.exports = {
     });
   },
   start() {},
-  stop() { fan = null; titleState = null; },
-  destroy() { fan = null; titleState = null; },
+  stop() { fan = null; titleState = null; siteRules = null; translator = null; lastSiteTitles = null; },
+  destroy() { fan = null; titleState = null; siteRules = null; translator = null; lastSiteTitles = null; },
   health() { return { ok: true }; },
+  actions: {
+    getSiteRules() {
+      if (!siteRules) return { ok: false, error: 'unavailable' };
+      const res = siteRules.get();
+      return Object.assign({}, res, { groqAvailable: Boolean(translator && translator.isAvailable()) });
+    },
+    saveSiteRules(params) {
+      if (!siteRules) return { ok: false, error: 'unavailable' };
+      if (params && params.reset === true) {
+        return Object.assign({}, siteRules.reset(), { langModes: LANG_MODES.slice() });
+      }
+      if (!params || !params.sites || typeof params.sites !== 'object' || Array.isArray(params.sites)) {
+        return { ok: false, error: 'bad-sites' };
+      }
+      const saved = siteRules.save(params.sites);
+      return Object.assign({}, saved, { langModes: LANG_MODES.slice() });
+    },
+    async previewSiteTitles(params) {
+      if (!siteRules) return { ok: false, error: 'unavailable' };
+      const title = params && typeof params.title === 'string' ? params.title.trim() : '';
+      if (!title) return { ok: false, error: 'empty-title' };
+      const rules = params && params.rules && typeof params.rules === 'object' ? params.rules : siteRules.get().sites;
+      const useTranslator = !(params && params.translate === false) ? translator : null;
+      return resolveTitlesForSites(title, KNOWN_SITES, { rules, translator: useTranslator });
+    }
+  },
   // 本体の orchestrator.fanout が呼ぶ（役目 title.fanout@1）
   async fanout(intent) {
     if (!fan) return [{ id: '*', result: 'skip', elapsedMs: 0, message: 'no-plugin' }];
     if (titleState) titleState.markSending(intent);
+    lastSiteTitles = null;
     const rows = await fan.fanout(intent);
-    if (titleState) titleState.recordFanout(intent, rows);
+    if (titleState) titleState.recordFanout(intent, rows, lastSiteTitles);
     return rows;
   }
 };

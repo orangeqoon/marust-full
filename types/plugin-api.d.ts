@@ -17,8 +17,8 @@ export interface PanelClaims {
   /** 初めの配置で開く段階（standard／advanced）。順番は dockOrder（小さいほど先） */
   dock?: Array<'standard' | 'advanced'>;
   dockOrder?: number;
-  /** 上のメニューの行。in: view（表示）／file（ファイル）／none（出さない）。言葉はプラグインが持つ */
-  menu?: { key: string; title: string; desc?: string; order?: number; in?: 'view' | 'file' | 'none'; min?: 'standard' | 'advanced'; orDev?: boolean };
+  /** 上のメニューの行。in: view（表示）／tools（ツール）／file（ファイル）／none（出さない）。言葉はプラグインが持つ */
+  menu?: { key: string; menuKey?: string; title: string; desc?: string; order?: number; in?: 'view' | 'tools' | 'file' | 'none'; min?: 'standard' | 'advanced'; orDev?: boolean };
 }
 
 export interface PluginManifest {
@@ -157,6 +157,20 @@ export interface PluginContext {
     /** 旧い置き場（state.json）のセッションの写し。内蔵の session だけ（初回の移しかえ用） */
     legacySession(): unknown | null;
   };
+  /** needs: operations.exclusive。終了まで排他を保持し、退役した世代は新たな副作用を開始しない。 */
+  readonly operations?: {
+    run<T>(task: (lease: { isCurrent(): boolean }) => T | Promise<T>): Promise<T | Fail> | Fail;
+  };
+  /** needs: obs.outputControl。expected は内部照合だけに用い保存・ログ・返却しない。 */
+  readonly outputs?: {
+    check(input: { destinationId: string; expected: { server: string; key: string; servers?: string[] } }, guard?: () => boolean): Promise<{
+      ok: boolean; error?: string; match?: 'match' | 'unknown' | 'mismatch'; proofId?: string;
+      kind?: string; destinationId?: string; engineId?: string; targetId?: string; state?: string;
+    }>;
+    control(input: { proofId: string; action: 'status' | 'stop' | 'start' }, guard?: () => boolean): Promise<{
+      ok: boolean; error?: string; streaming?: boolean; humanStopped?: boolean;
+    }>;
+  };
   /** 核のキーの口（K3）。内蔵の hotkeys だけ（manifest needs に keys）。検査も押下の実行も核 */
   readonly keys?: {
     reload(): Promise<Result<Record<string, unknown>>>;
@@ -182,12 +196,16 @@ export interface PluginContext {
   readonly config?: unknown;
   /** 旧い名前の OBS の読み口（試験用。ctx.obs が正） */
   readonly obsConnection?: unknown;
-  /** manifest の needs に obs.read を書いたときだけ */
+  /** manifest の needs に obs.read / obs.streamControl / obs.events を書いたときだけ */
   obs?: {
     getStreamStatus(): Promise<unknown | null>;
     isStreaming(): Promise<boolean>;
     /** needs に obs.streamControl も書いたときだけ */
-    streamControl?(action: 'start' | 'stop'): Promise<Result>;
+    streamControl?(action: 'start' | 'stop' | { action: 'start' | 'stop' | 'check' }): Promise<Result>;
+    /** needs に obs.events を書いたときだけ */
+    on(eventName: string, handler: (payload: any) => unknown): () => void;
+    getCurrentProgramScene(): Promise<{ sceneName: string; sceneUuid: string } | null>;
+    getSceneList(): Promise<{ currentProgramSceneName: string; scenes: string[] } | null>;
   };
 }
 

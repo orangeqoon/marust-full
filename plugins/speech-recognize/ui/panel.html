@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <script src="panel-state.js"></script>
+  <meta charset="utf-8">
+  <title>音声認識</title>
+  <style>
+    body { font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif; background: #161b26; color: #e6eaf2; margin: 12px; font-size: 14px; }
+    h1 { font-size: 16px; margin: 0 0 8px; } h2 { font-size: 14px; margin: 14px 0 6px; color: #a0aabd; }
+    dt { color: #a0aabd; } dd { margin: 0 0 6px; }
+    button { margin-right: 6px; } input, textarea { width: 100%; box-sizing: border-box; background: #0f131c; color: #e6eaf2; border: 1px solid #39425a; }
+    ul { padding-left: 18px; margin: 4px 0; } li { margin: 4px 0; }
+    .muted { color: #8a93a6; } .next { font-family: Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; background: #0f131c; padding: 6px; user-select: all; }
+  </style>
+</head>
+<body>
+  <h1>音声認識（声で操作）</h1>
+  <dl>
+    <dt>使っているか</dt><dd id="mode">-</dd>
+    <dt>聞き取り</dt><dd id="engine">-</dd>
+  </dl>
+  <p><button id="start" type="button">聞き取りを始める</button><button id="stop" type="button">止める</button><button id="refresh" type="button">更新</button></p>
+
+  <h2>確定待ちの提案（声では確定しません）</h2>
+  <ul id="pending"><li class="muted">ありません</li></ul>
+  <div id="next" class="next" hidden></div>
+
+  <h2>聞こえた文（最新 20 件・保存しません）</h2>
+  <ul id="texts"><li class="muted">まだありません</li></ul>
+
+  <h2>文字で試す</h2>
+  <input id="tryText" type="text" maxlength="500" placeholder="例: タイトルを雑談にして">
+  <p><button id="tryBtn" type="button">渡す</button></p>
+
+  <h2>認識ソフトの設定（このPCで動くもの）</h2>
+  <label class="muted" for="cmd">ソフトの場所（.exe の絶対パス。空にすると使わない）</label>
+  <input id="cmd" type="text" maxlength="1000">
+  <label class="muted" for="args">引数（1 行に 1 つ）</label>
+  <textarea id="args" rows="4"></textarea>
+  <p><button id="save" type="button">設定を保存</button> <span id="saveMsg" class="muted"></span></p>
+  <p id="msg" class="muted"></p>
+  <script src="panel.js"></script>
+</body>
+</html>

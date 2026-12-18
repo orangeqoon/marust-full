@@ -330,8 +330,90 @@ async function main() {
     const slotRow = expanded.roles.find((r) => r.role === 'slot');
     assert.ok(slotRow, 'slot role must exist');
     assert.deepStrictEqual(slotRow.manifest.api, {
-      calls: ['destination.list', 'destination.setKey']
+      calls: ['destination.list', 'destination.setKey', 'destination.start']
     });
+    assert.deepStrictEqual(slotRow.manifest.subscribes, ['broadcast.started', 'stream.started']);
+  });
+
+  await test('cookies.rumble-main が JSON 形式（cookieString）でも Cookie ヘッダに展開され、broadcast.started で枠取得と開始が動く', async () => {
+    let seenCookie = '';
+    const calls = [];
+    const fetchMock = async (url, init) => {
+      if (String(url).indexOf('get-data') !== -1) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ livestreams: [] })
+        };
+      }
+      if (String(url).indexOf('slots.claim') !== -1) {
+        seenCookie = (init && init.headers && init.headers.Cookie) || '';
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({
+            data: { success: true, claim_id: 'c-json-1' },
+            user: { upload: { endpoint: 'https://web27.rumble.com' } }
+          })
+        };
+      }
+      if (String(url).indexOf('upload.php') !== -1) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ success: 1, data: { fid: 'f-json-1' } })
+        };
+      }
+      return { ok: false, status: 500, text: async () => '' };
+    };
+    let polls = 0;
+    const fetchWithPoll = async (url, init) => {
+      if (String(url).indexOf('get-data') !== -1) {
+        polls += 1;
+        if (polls >= 2) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({
+              livestreams: [{ id: 'ls-json', server_url: 'rtmp://ls1.live.rmbl.ws/slot-json', stream_key: SENTINEL_STREAM }]
+            })
+          };
+        }
+      }
+      return fetchMock(url, init);
+    };
+    const bag = boot({
+      mode: 'live',
+      destinations: [
+        { id: 'dest-r1', site: 'rumble', main: false, status: 'stopped' }
+      ],
+      fetch: fetchWithPoll
+    });
+    const customSecrets = {
+      'rumble.livestream-api': 'https://rumble.com/-livestream-api/get-data?key=' + SENTINEL_API,
+      'cookies.rumble-main': JSON.stringify({ type: 'cookies', cookieString: 'u=abc; s=xyz' })
+    };
+    bag.ctx.secrets.get = async (name) => ({ ok: true, value: customSecrets[name] || '' });
+    const origCall = bag.ctx.api.call;
+    bag.ctx.api.call = async (method, params) => {
+      calls.push({ method, params });
+      if (method === 'destination.start') return { ok: true };
+      return origCall(method, params);
+    };
+    bag.ctx.obs = {
+      isStreaming: async () => true,
+      on: () => () => {}
+    };
+    try {
+      bag.plugin.start();
+      bag.plugin.onEvent('broadcast.started', {});
+      await new Promise((r) => setTimeout(r, 60));
+      assert.strictEqual(seenCookie, 'u=abc; s=xyz');
+      assert.ok(calls.some((c) => c.method === 'destination.setKey' && c.params.id === 'dest-r1'));
+      assert.ok(calls.some((c) => c.method === 'destination.start' && c.params.id === 'dest-r1'));
+    } finally {
+      bag.cleanup();
+    }
   });
 
   if (failed) {

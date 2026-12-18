@@ -93,14 +93,19 @@ const noLeak = (value, root) => !JSON.stringify(value).toLowerCase().includes(ro
     } finally { t.done(); }
   });
 
-  await test('開発者モードでないと reload 系は dev-only（logs / status は読めてよい）', async () => {
+  await test('開発者モードでなくてもローカル窓の reloadAll は使えるが、native と read-only は拒む', async () => {
     const t = setup({ devMode: false });
     try {
       t.put(t.builtin, 'demo');
       await t.registry.loadAll();
-      for (const [m, p] of [['plugin.reload', { id: 'demo' }], ['plugins.reloadAll', {}], ['ui.reload', { target: 'all' }], ['app.restart', {}]]) {
+      for (const [m, p] of [['plugin.reload', { id: 'demo' }], ['ui.reload', { target: 'all' }], ['app.restart', {}]]) {
         assert.strictEqual((await t.api.call(m, p, t.win)).error, 'dev-only', m);
       }
+      const local = await t.api.call('plugins.reloadAll', {}, t.win);
+      assert.strictEqual(local.ok, true, JSON.stringify(local));
+      assert.strictEqual((await t.api.call('plugins.reloadAll', {}, t.mcpCtx)).error, 'dev-only');
+      const readOnly = { clientId: WINDOW_ID, kind: 'window', permissions: ['read'] };
+      assert.strictEqual((await t.api.call('plugins.reloadAll', {}, readOnly)).error, 'forbidden');
       assert.strictEqual((await t.api.call('plugin.status', { id: 'demo' }, t.win)).ok, true);
     } finally { t.done(); }
   });
@@ -282,6 +287,35 @@ const noLeak = (value, root) => !JSON.stringify(value).toLowerCase().includes(ro
       const ok = await t.api.call('plugin.reload', { id: 'fresh-one' }, t.mcpCtx);
       assert.strictEqual(ok.result, 'ok', JSON.stringify(ok));
       assert.strictEqual((await t.api.call('plugin.reload', { id: 'nothing-here' }, t.mcpCtx)).error, 'unknown-id');
+    } finally { t.done(); }
+  });
+
+  await test('plugins.reloadAll: 起動後に builtin / external へ新しく置いたプラグインも発見し、既存に重複レコードを増やさない', async () => {
+    const t = setup();
+    try {
+      t.put(t.builtin, 'existing-one');
+      t.modes['existing-one'] = 'live';
+      await t.registry.loadAll();
+      t.put(t.builtin, 'late-builtin');
+      t.put(t.external, 'late-ext-legacy');
+      t.put(t.external, 'late-ext-live');
+      t.modes['late-ext-live'] = 'live';
+      const all = await t.api.call('plugins.reloadAll', {}, t.win);
+      assert.strictEqual(all.ok, true, JSON.stringify(all));
+      const byIdRes = {};
+      all.results.forEach((row) => { byIdRes[row.id] = row; });
+      assert.strictEqual(byIdRes['existing-one'].result, 'ok');
+      assert.strictEqual(byIdRes['late-builtin'].result, 'ok');
+      assert.strictEqual(byIdRes['late-ext-legacy'].result, 'skip');
+      assert.strictEqual(byIdRes['late-ext-legacy'].message, 'legacy-not-loaded');
+      assert.strictEqual(byIdRes['late-ext-live'].result, 'ok');
+      const snap = t.registry.snapshot();
+      assert.strictEqual(snap.filter((r) => r.id === 'existing-one').length, 1);
+      assert.strictEqual(snap.filter((r) => r.reason === 'id-collision-skipped').length, 0);
+      assert.strictEqual(snap.find((r) => r.id === 'late-builtin').status, 'running');
+      assert.strictEqual(snap.find((r) => r.id === 'late-ext-legacy').status, 'accepted');
+      assert.strictEqual(snap.find((r) => r.id === 'late-ext-legacy').reason, 'legacy-not-loaded');
+      assert.strictEqual(snap.find((r) => r.id === 'late-ext-live').status, 'running');
     } finally { t.done(); }
   });
 

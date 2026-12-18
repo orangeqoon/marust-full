@@ -1,0 +1,80 @@
+{
+  "manifestVersion": 2,
+  "id": "raid-auto-comment",
+  "name": "Twitch レイド自動コメント",
+  "version": "0.1.2",
+  "category": "comment",
+  "for": [
+    "twitch"
+  ],
+  "tags": [
+    "レイド",
+    "Twitch",
+    "自動コメント"
+  ],
+  "tier": "standard",
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "ui",
+  "audience": "public",
+  "stability": "beta",
+  "defaultMode": "live",
+  "coreApi": 2,
+  "secrets": [
+    "twitch.oauth"
+  ],
+  "feature": {
+    "label": "レイド自動コメント",
+    "hint": "Twitchで他配信者からレイドを受けたとき、チャンネルURL付きのコメントを自動投稿します。",
+    "level": "standard",
+    "activation": "live",
+    "group": "comment",
+    "order": 46,
+    "openPanel": "plugin:raid-auto-comment:main"
+  },
+  "provides": [
+    "ui.panel@1"
+  ],
+  "peers": {
+    "methods": [
+      "sendComment"
+    ]
+  },
+  "timeouts": {
+    "onEvent": 20000
+  },
+  "needs": [
+    "secrets",
+    "storage",
+    "peers",
+    "api.call",
+    "events.emit",
+    "logger"
+  ],
+  "api": {
+    "calls": [
+      "plugin.obs-start-sync.notifyTwitchOffline"
+    ]
+  },
+  "actions": {
+    "getState": "read",
+    "saveSettings": "write",
+    "toggleEnabled": "write",
+    "testRaidComment": "write",
+    "reconnect": "write"
+  },
+  "panels": [
+    {
+      "name": "main",
+      "title": "レイド自動コメント",
+      "file": "ui/panel.html",
+      "menu": {
+        "key": "raid-auto-comment",
+        "title": "レイド自動コメント…",
+        "desc": "Twitchでレイドを受けた際にお礼とチャンネルURLを自動コメントします。",
+        "order": 46,
+        "in": "tools"
+      }
+    }
+  ]
+}

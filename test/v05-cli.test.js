@@ -32,6 +32,11 @@ test('plugin logs <id> [--n N] / status <id>', () => {
   assert.ok(build(['plugin', 'logs', 'demo', '--n', 'x']).error);
   assert.deepStrictEqual(build(['plugin', 'status', 'demo']), { method: 'plugin.status', params: { id: 'demo' } });
   assert.ok(build(['plugin', 'status']).error);
+  assert.deepStrictEqual(build(['plugin', 'mode', 'demo', 'shadow']), { method: 'modes.set', params: { id: 'demo', mode: 'shadow' } });
+  assert.deepStrictEqual(build(['plugin', 'mode', 'demo', 'legacy']), { method: 'modes.set', params: { id: 'demo', mode: 'legacy' } });
+  assert.ok(build(['plugin', 'mode', 'demo', 'live']).error);
+  assert.deepStrictEqual(build(['plugin', 'mode', 'demo', 'live', '--yes']), { method: 'modes.set', params: { id: 'demo', mode: 'live', confirmName: 'demo' } });
+  assert.ok(build(['plugin', 'mode', 'demo', 'nope']).error);
   assert.ok(build(['plugin', 'nope']).error);
 });
 

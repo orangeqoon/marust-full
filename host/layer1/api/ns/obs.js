@@ -62,11 +62,42 @@ const specs = {
     params: {
       enabled: { type: 'boolean', required: true, typeError: 'bad-value' }
     }
+  },
+  'obs.diagnose': {
+    permission: 'read',
+    description: 'OBS 側の配信設定と Marust 台帳の競合（Enhanced Broadcasting・二重送信等）を診断する',
+    params: {}
+  },
+  'obs.repair': {
+    permission: 'write',
+    windowOnly: true,
+    description: '診断された OBS 競合（重複ターゲット無効化等）を 1 クリックで修復する（配信中は拒否）。ウィンドウだけ',
+    params: {
+      issue: { type: 'string', required: true, enum: ['duplicate-main-site', 'multitrack-conflict', 'obs-main-mismatch'], error: 'bad-issue' }
+    }
   }
 };
 
 function runs(S) {
-  const { obsControlOn, setObsControl, src } = S;
+  const { obsControlOn, setObsControl, src, engine, destinationRows } = S;
+
+  function isAnyStreaming(targets) {
+    if (!Array.isArray(targets)) return false;
+    return targets.some(function (t) {
+      return t && (t.state === 'live' || t.state === 'connecting' || t.state === 'reconnecting');
+    });
+  }
+
+  function findDuplicateMainTargets(targets, rows) {
+    const mainRow = Array.isArray(rows) ? rows.find(function (d) { return d && d.id === 'obs-main'; }) : null;
+    const mainSite = mainRow && typeof mainRow.site === 'string' ? mainRow.site.trim() : '';
+    if (!mainSite || !mainRow.enabled) return { mainSite: '', duplicates: [] };
+    const dups = (Array.isArray(targets) ? targets : []).filter(function (t) {
+      return t && !t.main && t.id !== 'main' && t.enabled === true && String(t.site || '').trim() === mainSite;
+    });
+    return { mainSite: mainSite, duplicates: dups };
+  }
+
   return {
     'obs.getConnection': function () {
       if (!src.obsSetup) return { ok: false, error: 'unavailable' };
@@ -119,7 +150,61 @@ function runs(S) {
       if (!src.pluginInstaller) return { ok: false, error: 'unavailable' };
       return src.pluginInstaller.install(params);
     },
-    'obs.setControl': function (params, ctx) { return setObsControl(params, ctx); }
+    'obs.setControl': function (params, ctx) { return setObsControl(params, ctx); },
+    'obs.diagnose': async function () {
+      const issues = [];
+      const curEngine = typeof engine === 'function' ? engine() : null;
+      const targets = curEngine && typeof curEngine.listTargets === 'function' ? curEngine.listTargets() : [];
+      const rows = typeof destinationRows === 'function' ? destinationRows() : [];
+      const dupInfo = findDuplicateMainTargets(targets, rows);
+      if (dupInfo.duplicates.length > 0) {
+        issues.push({
+          id: 'duplicate-main-site',
+          site: dupInfo.mainSite,
+          targetIds: dupInfo.duplicates.map(function (t) { return String(t.id); }),
+          streaming: isAnyStreaming(targets)
+        });
+      }
+      if (src.obsConnection && typeof src.obsConnection.call === 'function') {
+        try {
+          const hasMulti = Array.isArray(targets) && targets.some(function (t) { return t && !t.main && t.id !== 'main' && t.enabled === true; });
+          if (hasMulti) {
+            const mt = await src.obsConnection.call('GetProfileParameter', { parameterCategory: 'Stream1', parameterName: 'EnableMultitrackVideo' });
+            if (mt && mt.parameterValue === 'true') {
+              issues.push({ id: 'multitrack-conflict', streaming: isAnyStreaming(targets) });
+            }
+          }
+        } catch (_) {}
+      }
+      return { ok: true, issues: issues };
+    },
+    'obs.repair': async function (params) {
+      const curEngine = typeof engine === 'function' ? engine() : null;
+      const targets = curEngine && typeof curEngine.listTargets === 'function' ? curEngine.listTargets() : [];
+      if (isAnyStreaming(targets)) return { ok: false, error: 'streaming' };
+      const rows = typeof destinationRows === 'function' ? destinationRows() : [];
+      if (params.issue === 'duplicate-main-site') {
+        const dupInfo = findDuplicateMainTargets(targets, rows);
+        if (!dupInfo.duplicates.length) return { ok: true, repaired: 0 };
+        if (!curEngine || typeof curEngine.setEnabled !== 'function') return { ok: false, error: 'no-engine' };
+        let count = 0;
+        for (const t of dupInfo.duplicates) {
+          const r = await curEngine.setEnabled(t.id, false);
+          if (r && r.ok === true) count += 1;
+        }
+        return { ok: true, repaired: count };
+      }
+      if (params.issue === 'multitrack-conflict') {
+        if (!src.obsConnection || typeof src.obsConnection.call !== 'function') return { ok: false, error: 'not-connected' };
+        try {
+          await src.obsConnection.call('SetProfileParameter', { parameterCategory: 'Stream1', parameterName: 'EnableMultitrackVideo', parameterValue: 'false' });
+          return { ok: true, repaired: 1 };
+        } catch (_) {
+          return { ok: false, error: 'failed' };
+        }
+      }
+      return { ok: false, error: 'unsupported' };
+    }
   };
 }
 

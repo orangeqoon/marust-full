@@ -2,7 +2,7 @@
   "id": "rumble",
   "name": "Rumble",
   "category": "destination",
-  "version": "0.2.0",
+  "version": "0.2.5",
   "tier": "standard",
   "manifestVersion": 2,
   "runtime": "inproc",
@@ -54,6 +54,10 @@
       "configSchema": "config.schema.json",
       "dataDirId": "rumble-slot",
       "defaultMode": "legacy",
+      "subscribes": [
+        "broadcast.started",
+        "stream.started"
+      ],
       "actions": {
         "getStatus": "read",
         "prepareSlot": "write"
@@ -61,14 +65,17 @@
       "api": {
         "calls": [
           "destination.list",
-          "destination.setKey"
+          "destination.setKey",
+          "destination.start"
         ]
       },
       "needs": [
         "api.call",
         "secrets",
         "storage",
-        "destinations"
+        "destinations",
+        "obs.events",
+        "obs.read"
       ]
     }
   },

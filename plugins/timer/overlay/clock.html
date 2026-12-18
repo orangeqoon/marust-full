@@ -34,18 +34,42 @@
   <script>
     const display = document.getElementById('display');
     const title = document.getElementById('title');
-    const source = new EventSource('/overlay/timer/clock/events');
-    source.onmessage = (event) => {
-      let data = {};
-      try { data = JSON.parse(event.data); } catch (err) { return; }
-      if (typeof data.display === 'string') display.textContent = data.display;
-      if (typeof data.title === 'string') title.textContent = data.title;
-      if (data.mode === 'countup' || (typeof data.remainingSec === 'number' && data.remainingSec <= 0 && data.state === 'running')) {
-        display.classList.add('time-up');
-      } else {
-        display.classList.remove('time-up');
+    let source = null;
+    let reconnectTimer = null;
+
+    function scheduleReconnect() {
+      if (reconnectTimer) return;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, 2000);
+    }
+
+    function connect() {
+      if (source) {
+        try { source.close(); } catch (err) {}
+        source = null;
       }
-    };
+      source = new EventSource('/overlay/timer/clock/events');
+      source.onmessage = (event) => {
+        let data = {};
+        try { data = JSON.parse(event.data); } catch (err) { return; }
+        if (typeof data.display === 'string') display.textContent = data.display;
+        if (typeof data.title === 'string') title.textContent = data.title;
+        if (data.mode === 'countup' || (typeof data.remainingSec === 'number' && data.remainingSec <= 0 && data.state === 'running')) {
+          display.classList.add('time-up');
+        } else {
+          display.classList.remove('time-up');
+        }
+      };
+      source.onerror = () => {
+        try { source.close(); } catch (err) {}
+        source = null;
+        scheduleReconnect();
+      };
+    }
+
+    connect();
   </script>
 </body>
 </html>

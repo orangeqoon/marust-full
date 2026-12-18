@@ -182,6 +182,9 @@ function createRumbleSlot(deps) {
   let config = normalizeConfig(null);
   let lastOp = '';
   let lastOpAt = '';
+  let lastDetail = '';
+  let unsubs = [];
+  let autoStartPromise = null;
   const inflight = new Set();
 
   function nowDate() {
@@ -209,9 +212,10 @@ function createRumbleSlot(deps) {
     try { ctx.logger(level, text); } catch (err) { /* ログで本処理を止めない */ }
   }
 
-  function note(op) {
+  function note(op, detail) {
     lastOp = typeof op === 'string' ? op : '';
     lastOpAt = nowIso();
+    if (typeof detail === 'string') lastDetail = detail;
   }
 
   function modeOf(box) {
@@ -289,20 +293,113 @@ function createRumbleSlot(deps) {
     return '';
   }
 
-  async function parseJson(res, checkSlots) {
+  async function parseJson(res, checkSlots, step) {
     const text = await readBody(res);
     const sample = text.length > MAX_BODY ? text.slice(0, MAX_BODY) : text;
     if (checkSlots && slotsExhausted(sample)) throw fail('slots-exhausted');
-    if (!res || res.ok !== true || text.length > MAX_BODY) throw fail('network');
+    const status = res && typeof res.status === 'number' ? res.status : 0;
+    if (!res || res.ok !== true || text.length > MAX_BODY) {
+      lastDetail = (step || 'http') + ':status=' + status + ':len=' + text.length;
+      throw fail('network');
+    }
     try {
       const data = JSON.parse(text);
-      if (!data || typeof data !== 'object' || Array.isArray(data)) throw fail('network');
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        lastDetail = (step || 'json') + ':non-object';
+        throw fail('network');
+      }
       return data;
     } catch (err) {
       if (err && err.code === 'network') throw err;
       if (err && err.code === 'slots-exhausted') throw err;
+      lastDetail = (step || 'json') + ':parse-error:status=' + status;
       throw fail('network');
     }
+  }
+
+  function parseRawJson(raw) {
+    if (typeof raw !== 'string' || !raw.trim() || raw.length > MAX_SECRET) return null;
+    try {
+      return JSON.parse(raw.replace(/^\uFEFF/, ''));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function allStringValues(obj) {
+    const names = Object.keys(obj);
+    if (!names.length) return false;
+    for (let i = 0; i < names.length; i += 1) {
+      if (typeof obj[names[i]] !== 'string') return false;
+    }
+    return true;
+  }
+
+  function cookieHeader(raw) {
+    if (typeof raw !== 'string') return '';
+    const text = raw.trim();
+    if (!text || text.length > MAX_SECRET) return '';
+    const data = parseRawJson(text);
+    if (data == null) {
+      if (/[\r\n\u0000]/.test(text)) return '';
+      return text;
+    }
+    if (typeof data === 'string') {
+      if (!data || /[\r\n\u0000]/.test(data)) return '';
+      return data;
+    }
+    if (Array.isArray(data)) {
+      const parts = [];
+      for (let i = 0; i < data.length; i += 1) {
+        const item = data[i];
+        if (!item || typeof item !== 'object') continue;
+        const n = typeof item.name === 'string' ? item.name.trim() : '';
+        const v = typeof item.value === 'string' ? item.value : '';
+        if (!n || n.length > 256 || /[\r\n\u0000;=]/.test(n) || /[\r\n\u0000]/.test(v)) continue;
+        parts.push(n + '=' + v);
+      }
+      return parts.join('; ');
+    }
+    if (typeof data !== 'object') return '';
+    if (typeof data.cookieString === 'string' && data.cookieString.trim()) {
+      const value = data.cookieString.trim();
+      if (/[\r\n\u0000]/.test(value)) return '';
+      return value;
+    }
+    if (typeof data.cookies === 'string' && data.cookies.trim()) {
+      const value = data.cookies.trim();
+      if (/[\r\n\u0000]/.test(value)) return '';
+      return value;
+    }
+    let map = null;
+    if (data.cookies && typeof data.cookies === 'object' && !Array.isArray(data.cookies)) map = data.cookies;
+    else if (data.cookieObj && typeof data.cookieObj === 'object' && !Array.isArray(data.cookieObj)) map = data.cookieObj;
+    else if (allStringValues(data)) map = data;
+    if (!map) return '';
+    const parts = [];
+    const names = Object.keys(map);
+    for (let i = 0; i < names.length; i += 1) {
+      const name = names[i];
+      const value = map[name];
+      if (typeof name !== 'string' || typeof value !== 'string') continue;
+      if (!name || name.length > 256 || /[\r\n\u0000;=]/.test(name) || /[\r\n\u0000]/.test(value)) continue;
+      parts.push(name + '=' + value);
+    }
+    return parts.join('; ');
+  }
+
+  function extractApiKey(raw) {
+    if (typeof raw !== 'string') return '';
+    const text = raw.trim();
+    if (!text || text.length > MAX_SECRET || /[\u0000\r\n]/.test(text)) return '';
+    if (/^https?:\/\//i.test(text)) {
+      try {
+        const u = new URL(text);
+        const k = u.searchParams.get('key');
+        if (k && k.trim()) return k.trim();
+      } catch (_) { /* fallback below */ }
+    }
+    return text;
   }
 
   async function readSecret(box, name) {
@@ -314,8 +411,15 @@ function createRumbleSlot(deps) {
       return { present: false, value: '' };
     }
     if (!result || result.ok !== true || typeof result.value !== 'string') return { present: false, value: '' };
-    const value = result.value.trim();
+    let value = result.value.trim();
     if (!value || value.length > MAX_SECRET || /[\u0000\r\n]/.test(value)) return { present: false, value: '' };
+    if (name === SECRET_COOKIES) {
+      value = cookieHeader(value);
+      if (!value) return { present: false, value: '' };
+    } else if (name === SECRET_API) {
+      value = extractApiKey(value);
+      if (!value) return { present: false, value: '' };
+    }
     return { present: true, value: value };
   }
 
@@ -337,7 +441,7 @@ function createRumbleSlot(deps) {
         method: 'GET',
         headers: { 'User-Agent': UA, 'Accept': 'application/json' }
       }, timeoutMs || 10000);
-      const data = await parseJson(res, false);
+      const data = await parseJson(res, false, 'get-data');
       if (data.livestreams == null) return { ok: true, list: [] };
       if (!Array.isArray(data.livestreams)) return { ok: false, error: 'network' };
       return { ok: true, list: data.livestreams };
@@ -353,7 +457,7 @@ function createRumbleSlot(deps) {
         headers: formHeaders(cookie, 'https://rumble.com/live'),
         body: ''
       }, 15000);
-      const data = await parseJson(res, true);
+      const data = await parseJson(res, true, 'claim');
       const inner = data.data && typeof data.data === 'object' ? data.data : null;
       const claimId = inner && inner.claim_id != null ? String(inner.claim_id).trim() : '';
       const success = inner && (inner.success === true || inner.success === 1 || inner.success === '1');
@@ -394,7 +498,7 @@ function createRumbleSlot(deps) {
         headers: formHeaders(cookie, 'https://rumble.com/live?template=0'),
         body: fields.toString()
       }, 20000);
-      const data = await parseJson(res, true);
+      const data = await parseJson(res, true, 'upload');
       const success = data.success === true || Number(data.success) === 1;
       if (!success) return { ok: false, error: 'network' };
       const fid = data.data && data.data.fid != null ? String(data.data.fid).trim() : '';
@@ -435,7 +539,8 @@ function createRumbleSlot(deps) {
 
   function done(op, level) {
     note(op);
-    log(level, level === 'info' ? 'prepare ' + op : 'prepare failed ' + op);
+    const suffix = level !== 'info' && lastDetail ? ' (' + lastDetail + ')' : '';
+    log(level, (level === 'info' ? 'prepare ' + op : 'prepare failed ' + op) + suffix);
   }
 
   async function prepareLive(dest, session) {
@@ -658,16 +763,76 @@ function createRumbleSlot(deps) {
     return result;
   }
 
+  async function startDestinationWithRetry(box, destinationId) {
+    let res = await box.api.call('destination.start', { id: destinationId });
+    for (let i = 0; i < 3; i += 1) {
+      const err = res && res.error ? String(res.error) : '';
+      if ((res && res.ok === true) || (err !== 'unsupported' && err !== 'not-connected')) {
+        return res;
+      }
+      await sleepMs(1500);
+      if (!ctx) return res;
+      res = await box.api.call('destination.start', { id: destinationId });
+    }
+    return res;
+  }
+
+  async function autoPrepareAndStart(trigger) {
+    if (!ctx || modeOf(ctx) !== 'live') return { ok: false, skipped: 'not-live' };
+    if (autoStartPromise) return autoStartPromise;
+    autoStartPromise = (async () => {
+      try {
+        if (!ctx || modeOf(ctx) !== 'live') return { ok: false, skipped: 'not-live' };
+        if (ctx.obs && typeof ctx.obs.isStreaming === 'function') {
+          let streaming = false;
+          try { streaming = (await ctx.obs.isStreaming()) === true; } catch (_) { streaming = false; }
+          if (!streaming) return { ok: false, skipped: 'obs-not-streaming' };
+        }
+        const prepared = await prepareSlot({}, ctx);
+        if (!prepared || prepared.ok !== true) {
+          if (prepared && prepared.error === 'streaming') return { ok: true, skipped: 'already-streaming' };
+          return prepared || { ok: false, error: 'prepare-failed' };
+        }
+        const started = await startDestinationWithRetry(ctx, prepared.destinationId);
+        if (started && started.ok === true) {
+          log('info', 'auto-started ' + prepared.destinationId + ' on ' + String(trigger || 'stream-start'));
+          return { ok: true, destinationId: prepared.destinationId, reused: prepared.reused === true };
+        }
+        log('warn', 'auto-start failed ' + ((started && started.error) || 'unknown'));
+        return started || { ok: false, error: 'start-failed' };
+      } finally {
+        autoStartPromise = null;
+      }
+    })();
+    return autoStartPromise;
+  }
+
   function load(passed) {
     ctx = passed || null;
     reloadConfig();
   }
 
-  function start() {}
+  function start() {
+    stop();
+    if (!ctx) return;
+    if (ctx.obs && typeof ctx.obs.on === 'function') {
+      unsubs.push(ctx.obs.on('StreamStateChanged', function (payload) {
+        if (payload && payload.outputActive === true) {
+          void autoPrepareAndStart('obs-stream-started');
+        }
+      }));
+    }
+  }
 
-  function stop() {}
+  function stop() {
+    for (let i = 0; i < unsubs.length; i += 1) {
+      try { if (typeof unsubs[i] === 'function') unsubs[i](); } catch (_) { /* ignore */ }
+    }
+    unsubs = [];
+  }
 
   function destroy() {
+    stop();
     ctx = null;
   }
 
@@ -675,8 +840,16 @@ function createRumbleSlot(deps) {
     return { ok: true, detail: 'rumble-slot' };
   }
 
+  function onEvent(name) {
+    if (!ctx) return;
+    if (name === 'broadcast.started' || name === 'stream.started') {
+      void autoPrepareAndStart('event-' + name);
+    }
+  }
+
   return {
     load: load,
+    onEvent: onEvent,
     start: start,
     stop: stop,
     destroy: destroy,

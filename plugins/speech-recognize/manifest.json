@@ -1,0 +1,49 @@
+{
+  "id": "speech-recognize",
+  "name": "音声認識（声で操作）",
+  "category": "connect",
+  "tags": [
+    "音声認識",
+    "声で操作",
+    "音声"
+  ],
+  "version": "0.1.0",
+  "tier": "advanced",
+  "manifestVersion": 2,
+  "coreApi": 2,
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "integration",
+  "provides": [
+    "ui.panel@1"
+  ],
+  "defaultMode": "legacy",
+  "timeouts": {
+    "getStatus": 10000
+  },
+  "actions": {
+    "getStatus": "read",
+    "getLast": "read",
+    "listPending": "read",
+    "getSettings": "read",
+    "start": "write",
+    "stop": "write",
+    "push": "write",
+    "confirm": "write",
+    "cancel": "write",
+    "setSettings": "write"
+  },
+  "panels": [
+    {
+      "name": "status",
+      "title": "音声認識",
+      "file": "ui/panel.html"
+    }
+  ],
+  "needs": [
+    "storage",
+    "events.emit"
+  ],
+  "audience": "public",
+  "stability": "experimental"
+}

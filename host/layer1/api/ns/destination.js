@@ -6,6 +6,7 @@
  */
 
 const { idRule } = require('../rules');
+const { createStreamKeyVault } = require('../../stream-key-vault');
 
 const specs = {
   'destination.list': {
@@ -25,9 +26,10 @@ const specs = {
   },
   'destination.setMain': {
     permission: 'write',
-    description: 'OBS のメイン出力を配信先の 1 つ（obs-main）として使うかを決め、使うサイトを選ぶ。使うときは配信開始でメイン出力も出す。送信中は変えられない',
+    description: 'OBS のメイン出力の配信先登録。送信中の変更は不可。ただし未登録・サイト未指定のメインを利用者が確認した場合だけ、OBSを操作せず登録できる',
     params: {
       use: { type: 'boolean', required: true, label: 'use' },
+      confirmActive: { type: 'boolean', required: false, label: '現在のメイン出力のサイトを確認済み' },
       site: { type: 'string', required: false, max: 40, label: 'site', stringify: true }
     }
   },
@@ -39,6 +41,12 @@ const specs = {
       key: { type: 'string', required: true, max: 300, trimEmpty: true, emptyError: 'key-empty' },
       server: { type: 'string', required: false, max: 300, trimEmpty: true, emptyError: 'server-empty' }
     }
+  },
+  'destination.restoreKey': {
+    permission: 'write',
+    windowOnly: true,
+    description: '金庫に保存したストリームキーを OBS 側ターゲットへ書き戻す。ウィンドウだけ',
+    params: { id: idRule }
   }
 };
 
@@ -48,6 +56,7 @@ const SENDING = new Set(['live', 'reconnecting', 'connecting']);
 
 function runs(S) {
   const { destinationControl, destinationRows, publicDestination, src, engine, registry } = S;
+  const keyVault = createStreamKeyVault(src && src.secrets);
 
   // メイン出力が送信中か（エンジンの一覧の main の state、無ければ配信先の行の engineState）
   function mainSending(row) {
@@ -68,8 +77,14 @@ function runs(S) {
     if (!rows || !store || typeof store.putDestination !== 'function') return { ok: false, error: 'unavailable' };
     const row = rows.find(function (item) { return item && item.id === MAIN_DESTINATION_ID; }) || null;
     if (params.use !== true && !row) return { ok: true, destination: { id: MAIN_DESTINATION_ID, site: '', enabled: false } };
-    if (mainSending(row)) return { ok: false, error: 'streaming' };
     const site = params.site != null ? String(params.site) : (row && row.site != null ? String(row.site) : '');
+    // Initial identification is metadata only: never stop/start or rewrite OBS.
+    // Existing site assignments, disabling, and shared main mappings stay blocked.
+    const identifyActive = params.confirmActive === true && params.use === true && site.trim() !== ''
+      && (!row || !String(row.site || '').trim())
+      && !rows.some(item => item && item.id !== MAIN_DESTINATION_ID && item.engine
+        && item.engine.id === 'obs-local' && item.engine.targetId === MAIN_TARGET_ID);
+    if (mainSending(row) && !identifyActive) return { ok: false, error: 'streaming' };
     if (params.use === true) {
       // エンジンの結び（どのエンジンかはエンジンが知っている）。まだ無効のまま作り、下で有効にする
       const impl = engine();
@@ -116,10 +131,35 @@ function runs(S) {
 
     const settings = { key: String(params.key).trim() };
     if (params.server != null) settings.server = String(params.server).trim();
-    const res = impl.setKey(targetId, settings, { restartIfActive: false });
-    if (res && res.ok === true) return { ok: true };
-    const err = (res && typeof res === 'object' && (res.error || res.reason)) || 'failed';
-    return { ok: false, error: err };
+    return Promise.resolve(impl.setKey(targetId, settings, { restartIfActive: false })).then(function (res) {
+      if (res && res.ok === true) {
+        keyVault.save({ destinationId: row.id, targetId: targetId, server: settings.server || '', key: settings.key });
+        return { ok: true };
+      }
+      const err = (res && typeof res === 'object' && (res.error || res.reason)) || 'failed';
+      return { ok: false, error: err };
+    });
+  }
+
+  function restoreKey(params) {
+    const rows = destinationRows();
+    if (!rows) return { ok: false, error: 'unavailable' };
+    const row = rows.find(function (item) { return item && item.id === params.id; });
+    if (!row) return { ok: false, error: 'unknown-destination' };
+    if (row.id === MAIN_DESTINATION_ID || row.id === 'obs-main') return { ok: false, error: 'main-output' };
+    const bound = row.engine && typeof row.engine === 'object' ? row.engine : null;
+    const engineId = bound && bound.id ? String(bound.id) : '';
+    const targetId = bound && bound.targetId != null ? String(bound.targetId) : '';
+    if (!engineId || !targetId) return { ok: false, error: 'no-engine' };
+    const impl = registry && typeof registry.get === 'function' ? registry.get(engineId) : null;
+    if (!impl || typeof impl.setKey !== 'function') return { ok: false, error: 'no-engine' };
+    const actual = row.actual && typeof row.actual === 'object' ? row.actual : {};
+    if (SENDING.has(String(actual.engineState || ''))) return { ok: false, error: 'streaming' };
+    return Promise.resolve(keyVault.restoreToEngine({ engineImpl: impl, destinationId: row.id, targetId: targetId })).then(function (res) {
+      if (res && res.ok === true) return { ok: true };
+      const err = (res && typeof res === 'object' && (res.error || res.reason)) || 'failed';
+      return { ok: false, error: err };
+    });
   }
 
   return {
@@ -131,7 +171,8 @@ function runs(S) {
     'destination.start': function (params) { return destinationControl(params, 'start'); },
     'destination.stop': function (params) { return destinationControl(params, 'stop'); },
     'destination.setMain': function (params) { return setMain(params); },
-    'destination.setKey': function (params) { return setKey(params); }
+    'destination.setKey': function (params) { return setKey(params); },
+    'destination.restoreKey': function (params) { return restoreKey(params); }
   };
 }
 

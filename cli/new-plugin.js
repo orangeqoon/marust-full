@@ -17,6 +17,8 @@ const fs = require('fs');
 const path = require('path');
 const { manifestFor, indexFor, panelHtml, panelJs, templateFiles, title, siteOf } = require('../host/layer1/plugin-scaffold');
 
+const { withPanelState } = require('./panel-state-support');
+
 const ID_RE = /^[a-z][a-z0-9-]{1,30}$/;
 
 function testFor(id, site) {
@@ -112,23 +114,23 @@ function plan(id, site) {
   if (site) {
     const s = siteOf(id);
     const dir = 'plugins/sites/' + s + '/';
-    return [
+    return withPanelState([
       [dir + 'manifest.json', manifestFor(id, true)],
       [dir + 'site.js', indexFor('site-' + s, true)],
       [dir + 'ui/panel.html', panelHtml('site-' + s)],
       [dir + 'ui/panel.js', panelJs('site-' + s)],
       [dir + 'AGENTS.md', agentsMdFor('site-' + s, true)],
       ['test/site-' + s + '.test.js', testFor('site-' + s, true)]
-    ];
+    ]);
   }
-  return [
+  return withPanelState([
     ['plugins/' + id + '/manifest.json', manifestFor(id, false)],
     ['plugins/' + id + '/index.js', indexFor(id, false)],
     ['plugins/' + id + '/ui/panel.html', panelHtml(id)],
     ['plugins/' + id + '/ui/panel.js', panelJs(id)],
     ['plugins/' + id + '/AGENTS.md', agentsMdFor(id, false)],
     ['test/' + id + '.test.js', testFor(id, false)]
-  ];
+  ]);
 }
 
 /** 戻り: { ok, error?, id?, files? }。1 つでも既にあれば、何も書かずに { ok:false, error:'exists' }。 */

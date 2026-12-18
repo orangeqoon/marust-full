@@ -9,7 +9,9 @@ var statusEl = document.getElementById('settings-export-status');
 var listEl = document.getElementById('settings-export-list');
 var fileEl = document.getElementById('settings-export-file');
 var exportBtn = document.getElementById('settings-export-save');
+var copyBtn = document.getElementById('settings-export-copy');
 var importBtn = document.getElementById('settings-export-open');
+var pasteBtn = document.getElementById('settings-export-paste');
 var applyBtn = document.getElementById('settings-export-apply');
 var isWindow = false;
 var pending = null;
@@ -52,9 +54,52 @@ function syncApply() {
 
 function paintWindow() {
   exportBtn.disabled = !isWindow;
+  if (copyBtn) copyBtn.disabled = !isWindow;
   importBtn.disabled = !isWindow;
+  if (pasteBtn) pasteBtn.disabled = !isWindow;
   if (!isWindow) applyBtn.disabled = true;
   else syncApply();
+}
+
+function writeClipboard(text) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    return navigator.clipboard.writeText(text);
+  }
+  return new Promise(function (resolve, reject) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      if (ok) resolve(); else reject(new Error('copy-failed'));
+    } catch (e) { reject(e); }
+  });
+}
+
+function previewJsonText(rawText) {
+  var parsed;
+  try { parsed = JSON.parse(String(rawText || '')); } catch (err) {
+    pending = null;
+    paintPreview([]);
+    setStatus('bad-document');
+    return;
+  }
+  window.marust.call('settings.preview', { document: parsed }).then(function (res) {
+    if (res && res.ok === false && res.error === 'unknown-method') { pending = null; paintPreview([]); setStatus(offText()); return; }
+    if (!res || res.ok === false) {
+      pending = null;
+      paintPreview([]);
+      setStatus(res && res.error ? String(res.error) : 'failed');
+      return;
+    }
+    pending = parsed;
+    paintPreview(res.items);
+    setStatus('反映する項目を選んでください。反映の前に今の設定を控えます。');
+  });
 }
 
 function paintPreview(items) {
@@ -116,37 +161,52 @@ exportBtn.addEventListener('click', function () {
   });
 });
 
+if (copyBtn) copyBtn.addEventListener('click', function () {
+  if (!isWindow) return;
+  setStatus('クリップボードへコピー中…');
+  copyBtn.disabled = true;
+  window.marust.call('settings.export', {}).then(function (res) {
+    if (res && res.ok === false && res.error === 'unknown-method') { setStatus(offText()); return null; }
+    if (!res || res.ok === false || !res.document) {
+      setStatus('コピーできませんでした（' + (res && res.error ? String(res.error) : 'failed') + '）');
+      return null;
+    }
+    var json = JSON.stringify(res.document, null, 2);
+    return writeClipboard(json).then(function () {
+      setStatus('設定 JSON をクリップボードにコピーしました（秘密情報は含まれません）');
+    }, function () {
+      setStatus('クリップボードへのコピーに失敗しました');
+    });
+  }).then(function () {
+    copyBtn.disabled = !isWindow;
+  });
+});
+
 importBtn.addEventListener('click', function () {
   if (!isWindow) return;
   fileEl.value = '';
   fileEl.click();
 });
 
+if (pasteBtn) pasteBtn.addEventListener('click', function () {
+  if (!isWindow) return;
+  if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+    setStatus('クリップボード読み取りに対応していません。ファイルから読み込んでください');
+    return;
+  }
+  navigator.clipboard.readText().then(function (text) {
+    if (!text || !String(text).trim()) { setStatus('クリップボードが空です'); return; }
+    previewJsonText(text);
+  }, function () {
+    setStatus('クリップボードの読み取りに失敗しました');
+  });
+});
+
 fileEl.addEventListener('change', function () {
   var picked = fileEl.files && fileEl.files[0];
   if (!picked || !isWindow) return;
   var reader = new FileReader();
-  reader.onload = function () {
-    var parsed;
-    try { parsed = JSON.parse(String(reader.result || '')); } catch (err) {
-      pending = null;
-      paintPreview([]);
-      setStatus('bad-document');
-      return;
-    }
-    window.marust.call('settings.preview', { document: parsed }).then(function (res) {
-      if (res && res.ok === false && res.error === 'unknown-method') { pending = null; paintPreview([]); setStatus(offText()); return; }
-      if (!res || res.ok === false) {
-        pending = null;
-        paintPreview([]);
-        setStatus(res && res.error ? String(res.error) : 'failed');
-        return;
-      }
-      pending = parsed;
-      paintPreview(res.items);
-      setStatus('反映する項目を選んでください。反映の前に今の設定を控えます。');
-    });
-  };
+  reader.onload = function () { previewJsonText(reader.result); };
   reader.onerror = function () { setStatus('failed'); };
   reader.readAsText(picked, 'utf-8');
 });

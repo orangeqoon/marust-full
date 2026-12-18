@@ -134,6 +134,8 @@ function createRaidTwitch(deps) {
   let seen = [];
   let chain = Promise.resolve();
   let last = null;
+  let suppressUntil = 0;
+  let suppressReason = '';
 
   function nowDate() {
     try {
@@ -513,6 +515,13 @@ function createRaidTwitch(deps) {
       log('info', 'skip emergency');
       return finish('live', { ok: true, skipped: 'emergency' });
     }
+    if (suppressUntil > nowMs()) {
+      const why = suppressReason || 'reconnect-suppress';
+      suppressUntil = 0;
+      suppressReason = '';
+      log('info', 'skip ' + why);
+      return finish('live', { ok: true, skipped: why });
+    }
     const mode = resolveMode(meta);
     if (mode === 'legacy') {
       log('info', 'skip legacy');
@@ -626,10 +635,22 @@ function createRaidTwitch(deps) {
     return { ok: true, count: channels.length };
   }
 
+  function suppressNext(params) {
+    const rawMs = params && Number.isFinite(Number(params.ms)) ? Number(params.ms) : 30000;
+    const ms = Math.max(1000, Math.min(120000, Math.floor(rawMs)));
+    const reason = clean(params && params.reason) || 'reconnect-suppress';
+    suppressUntil = nowMs() + ms;
+    suppressReason = reason;
+    log('info', 'suppress next raid ms=' + ms + ' reason=' + reason);
+    return { ok: true, until: suppressUntil, reason: reason };
+  }
+
   function load(passed) {
     ctx = passed || null;
     seen = [];
     last = null;
+    suppressUntil = 0;
+    suppressReason = '';
   }
 
   function start() {}
@@ -653,9 +674,11 @@ function createRaidTwitch(deps) {
     destroy: destroy,
     health: health,
     onEvent: onEvent,
+    suppressNext: suppressNext,
     actions: {
       getStatus: getStatus,
-      setSuggested: setSuggested
+      setSuggested: setSuggested,
+      suppressNext: suppressNext
     }
   };
 }

@@ -208,7 +208,12 @@ function streamRenderFailed(box, failed, o) {
       acts.appendChild(b);
       return b;
     }
-    btn(STR.broadcastRetry, 'retry', function () { if (typeof opt.onRetry === 'function') opt.onRetry(f); });
+    if (f.code === 'destination-disabled') {
+      row.appendChild(mk('p', 'timer-hint', '丸ストの無効設定は残ります。登録済みのOBS出力だけを開始します。枠の作成・題名送信は行いません。'));
+      btn('このOBS出力だけ再開', 'resume-output', function () { if (typeof opt.onResumeOutput === 'function') opt.onResumeOutput(f); });
+    } else {
+      btn(STR.broadcastRetry, 'retry', function () { if (typeof opt.onRetry === 'function') opt.onRetry(f); });
+    }
     btn(STR.broadcastRepasteKey, 'repaste', function () { if (typeof opt.onRepaste === 'function') opt.onRepaste(f); });
     row.appendChild(acts);
     if (f.code === 'target-missing') {
@@ -244,15 +249,43 @@ function streamRenderFailed(box, failed, o) {
  * 返す: { show(results), clear() }。「もう一度出す」は broadcast.start をその 1 つだけ（confirmed: true、確認の窓は出さない）。
  * 自動でやり直さない（押されたときだけ）。キーの値は say に渡さない。
  */
+// 明示的な単一出力復旧。無効設定を変更せず、通常の一括開始にも適用しない。
+// 古い画面の対応を信用せず、操作時に再取得する。メイン・共有・不明な対応は拒否。
+async function streamResumeDisabledOutput(destId, api) {
+  var results = await Promise.all([
+    api('engine.listTargets', {}),
+    api('broadcast.status', {}),
+    api('broadcast.preflight', { destinationIds: [destId] })
+  ]);
+  var targets = results[0]; var status = results[1]; var check = results[2];
+  if (!status || status.ok !== true || status.mode !== 'live') return { ok: false, error: 'control-disabled' };
+  if (!check || check.globalOk !== true || !Array.isArray(check.items)) return { ok: false, error: 'preflight' };
+  var errors = check.items.filter(function (it) { return it && it.level === 'error'; });
+  if (!errors.length || errors.some(function (it) { return it.code !== 'destination-disabled' || it.destinationId !== destId; })) return { ok: false, error: 'preflight' };
+  if (!Array.isArray(targets)) return { ok: false, error: 'target-unavailable' };
+  var matches = targets.filter(function (t) { return t && t.destinationId === destId; });
+  if (matches.length !== 1) return { ok: false, error: 'target-ambiguous' };
+  var target = matches[0];
+  if (!target.id || target.main || String(target.id) === 'main' || !target.linked || target.enabled !== true
+      || targets.filter(function (t) { return t && String(t.id) === String(target.id); }).length !== 1) return { ok: false, error: 'target-unavailable' };
+  if (STREAM_ACTIVE.indexOf(target.state) !== -1) return { ok: true, alreadyActive: true };
+  if (['stopped', 'idle'].indexOf(target.state) === -1) return { ok: false, error: 'target-unavailable' };
+  var started = await api('engine.start', { id: String(target.id) });
+  if (!started || started.ok !== true || started.dryRun) return { ok: false, error: 'start-not-confirmed' };
+  return { ok: true };
+}
+
 function streamBindFailed(ctx) {
   var failed = [];
   var roster = {};
+  var resuming = false;
   function paint() {
     streamRenderFailed(ctx.box, failed, {
       roster: roster,
       canWrite: ctx.canWrite(),
       siteOf: ctx.siteOf,
       onRetry: retry,
+      onResumeOutput: resumeOutput,
       onRepaste: ctx.onRepaste,
       onRecreate: recreate
     });
@@ -268,6 +301,22 @@ function streamBindFailed(ctx) {
     call('broadcast.start', { destinationIds: [entry.id], confirmed: true })
       .then(function (res) { apply(streamMergeRetry(failed, entry.id, res, ctx.nameOf)); })
       .catch(function () { ctx.say(STR.homeBroadcastFailed); });
+  }
+  async function resumeOutput(entry) {
+    if (resuming || !ctx.canWrite()) return;
+    resuming = true;
+    ctx.say('OBS出力を確認しています…');
+    try {
+      var result = await streamResumeDisabledOutput(entry.id, call);
+      ctx.say(result.ok
+        ? (result.alreadyActive ? 'このOBS出力は送信中または再接続中です。' : 'OBSに開始を依頼しました。送信状態を確認してください。') + ' 丸ストの無効設定は残っています。'
+        : '再開できませんでした。OBSの対象出力と接続状態を確認してください。');
+    } catch (_) {
+      ctx.say('開始結果を確認できません。再試行前にOBSの送信状態を確認してください。');
+    } finally {
+      resuming = false;
+      if (typeof ctx.after === 'function') ctx.after();
+    }
   }
   function recreate(entry, key) {
     ctx.say(STR.broadcastRetrying);
@@ -323,20 +372,94 @@ function streamRenderButtons(box, groups, opts) {
   var o = opts || {};
   while (box.firstChild) box.removeChild(box.firstChild);
   if (!groups.length && !o.onAdd) { box.appendChild(mk('p', 'empty', STR.homeNoDest)); return; }
+  var hasEdit = typeof o.onEdit === 'function';
+  var isEditMode = o.clickMode === 'edit';
+  var sameLabelCount = {};
+  groups.forEach(function (g) {
+    var lbl = g && g.label ? String(g.label) : '';
+    sameLabelCount[lbl] = (sameLabelCount[lbl] || 0) + 1;
+  });
   groups.forEach(function (g) {
     var cls = g.state === 'live' ? 'is-live' : (g.state === 'connecting' ? 'is-busy' : 'is-off');
+    if (isEditMode && hasEdit) cls += ' is-editing';
+    if (hasEdit && o.selectedKey && o.selectedKey === g.key) cls += ' is-selected';
     var b = mk('button', 'site-btn ' + cls, g.label, { type: 'button', 'data-stream-group': g.key, 'aria-pressed': g.state === 'live' ? 'true' : 'false' });
     var stateText = g.state === 'live' ? (g.siteLive ? STR.stateLiveWithSite() : STR.stateLive) : (g.state === 'connecting' ? STR.stateConnecting : STR.stateStopped);
     b.title = g.label + ': ' + stateText + STR.uiDestinations1 + (g.state === 'stopped' ? STR.uiDestinations2 : STR.uiDestinations3) + '。';
     // 通信状況（fps・kbps・経過）は中級・上級だけ。初級は「配信中／停止中」の文字だけ。
     var statsText = g.state === 'live' && !(typeof uiLevel !== 'undefined' && uiLevel === 'basic') ? streamStatsText(g, o.stats) : '';
-    b.appendChild(mk('small', '', statsText || stateText));
+    var firstTarget = Array.isArray(g.targets) && g.targets.length ? g.targets[0] : null;
+    var keyTail = firstTarget && firstTarget.keyTail ? String(firstTarget.keyTail) : '';
+    var isDup = (sameLabelCount[String(g.label || '')] || 0) > 1;
+    var subText = statsText || stateText;
+    if (isDup && !statsText && g.state === 'stopped' && !g.isMain) {
+      subText = keyTail ? (stateText + ' · ' + keyTail) : (STR.streamDisabledSubLabel || stateText);
+    }
+    var subEl = mk('small', '', subText);
+    b.appendChild(subEl);
     if (statsText) { b.setAttribute('aria-label', g.label + ': ' + stateText + '（' + statsText + '）'); b.title += ' ' + statsText; }
-    if (o.alwaysOpen) b.title = STR.homeSiteSettings(g.label); // 初級: 押すと設定が開くだけなので、いつでも押せる
-    else if (!can.write || o.locked) b.disabled = true;
-    else if (g.state === 'stopped' && !g.enabled) { b.disabled = true; b.title = g.isMain ? STR.mainOutputNeedUse : g.label + STR.uiDestinations4; }
-    b.addEventListener('click', function () { if (typeof o.onToggle === 'function') o.onToggle(g); });
-    box.appendChild(b);
+
+    if (hasEdit) {
+      if (isEditMode) {
+        b.disabled = false;
+        b.title = STR.homeSiteSettings(g.label);
+        if (keyTail && !isDup) subEl.textContent = keyTail;
+        else if (!keyTail && !g.enabled && !g.isMain) subEl.textContent = STR.streamDisabledSubLabel || subText;
+        b.appendChild(mk('span', 'site-btn-sub', STR.streamEditModeSubLabel));
+        b.addEventListener('click', function () { o.onEdit(g); });
+      } else {
+        var isStoppedDisabled = g.state === 'stopped' && !g.enabled;
+        if (o.alwaysOpen) {
+          b.title = STR.homeSiteSettings(g.label);
+          b.addEventListener('click', function () { if (typeof o.onToggle === 'function') o.onToggle(g); });
+        } else if (isStoppedDisabled && !g.isMain) {
+          b.disabled = false;
+          b.title = STR.streamDisabledClickEdit(g.label);
+          subEl.textContent = STR.streamDisabledSubLabel;
+          b.addEventListener('click', function () { o.onEdit(g); });
+        } else {
+          if (!can.write || o.locked) b.disabled = true;
+          else if (isStoppedDisabled && g.isMain) { b.disabled = true; b.title = STR.mainOutputNeedUse; }
+          b.addEventListener('click', function () { if (typeof o.onToggle === 'function') o.onToggle(g); });
+        }
+      }
+      b.addEventListener('contextmenu', function (ev) {
+        ev.preventDefault();
+        o.onEdit(g);
+      });
+      if (o.showCornerInspect === true) {
+        var card = mk('div', 'site-btn-card');
+        card.appendChild(b);
+        var inspectLbl = STR.streamCornerInspect ? STR.streamCornerInspect(g.label) : STR.homeSiteSettings(g.label);
+        var cornerBtn = mk('button', 'site-btn-corner', '⋯', {
+          type: 'button',
+          'data-stream-inspect': g.key,
+          'aria-label': inspectLbl,
+          title: inspectLbl
+        });
+        cornerBtn.addEventListener('click', function (ev) {
+          if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+          o.onEdit(g);
+        });
+        card.appendChild(cornerBtn);
+        box.appendChild(card);
+      } else if (o.showEditButton === true && !g.isMain) {
+        var item = mk('div', 'site-btn-item');
+        item.appendChild(b);
+        var editBtn = mk('button', 'site-btn-edit', STR.streamBtnEdit, { type: 'button', 'data-stream-edit': g.key });
+        editBtn.addEventListener('click', function () { o.onEdit(g); });
+        item.appendChild(editBtn);
+        box.appendChild(item);
+      } else {
+        box.appendChild(b);
+      }
+    } else {
+      if (o.alwaysOpen) b.title = STR.homeSiteSettings(g.label); // 初級: 押すと設定が開くだけなので、いつでも押せる
+      else if (!can.write || o.locked) b.disabled = true;
+      else if (g.state === 'stopped' && !g.enabled) { b.disabled = true; b.title = g.isMain ? STR.mainOutputNeedUse : g.label + STR.uiDestinations4; }
+      b.addEventListener('click', function () { if (typeof o.onToggle === 'function') o.onToggle(g); });
+      box.appendChild(b);
+    }
   });
   if (typeof o.onAdd === 'function') {
     var add = mk('button', 'site-btn site-add-tile', STR.homeAddTile, { type: 'button', 'data-site-add': '1', 'aria-label': STR.homeAddTileLabel, title: STR.homeAddTileLabel });
@@ -347,15 +470,17 @@ function streamRenderButtons(box, groups, opts) {
 
 /** 「配信ボタン」パネル（id `destinations`）。 */
 function initStreamButtons() {
+  var call = panelCall('destinations');
   var root = panelRoot('destinations');
   if (!root || root.dataset.bound === '1') return;
   root.dataset.bound = '1';
+  root.addEventListener('marust:panel-refresh', refresh);
   var box = root.querySelector('#stream-buttons');
   var status = root.querySelector('#stream-status');
   var modeLine = root.querySelector('#stream-mode');
   var allStart = root.querySelector('#stream-all-start');
   var failedBox = root.querySelector('#stream-failed');
-  var st = { groups: [], controlOn: false, ids: [], targets: [], names: {}, destRows: [] };
+  var st = { groups: [], controlOn: false, ids: [], targets: [], names: {}, destRows: [], clickMode: 'toggle' };
   var busy = false;
   var burst = [];
   function say(t) { status.textContent = t || ''; }
@@ -376,8 +501,64 @@ function initStreamButtons() {
   function showResult(results) {
     if (failedCtl) failedCtl.show(results); else say(streamResultText(results, nameOf));
   }
+  function dispatchHomeEditor(detail) {
+    if (typeof window !== 'undefined') window.marustPendingSiteEditor = detail;
+    if (typeof openPanel === 'function') openPanel('home');
+    if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+      window.dispatchEvent(new CustomEvent('marust:open-site-editor', { detail: detail }));
+    }
+  }
+  function openSiteEditor(g) {
+    if (!g) return;
+    dispatchHomeEditor({
+      mode: 'site',
+      key: g.key,
+      site: g.site || '',
+      label: g.label || '',
+      targetIds: (g.targets || []).map(function (t) { return String(t.id); })
+    });
+  }
+  function openAddPicker() {
+    dispatchHomeEditor({ mode: 'add' });
+  }
+  var toolbar = root.querySelector('.stream-btn-toolbar');
+  if (!toolbar && box && box.parentNode) {
+    toolbar = mk('div', 'stream-btn-toolbar');
+    var tbLeft = mk('div', 'stream-btn-toolbar-left');
+    var modeBtn = mk('button', 'stream-btn-mode', STR.streamModeEditAction, { type: 'button', id: 'stream-btn-mode' });
+    modeBtn.addEventListener('click', function () {
+      st.clickMode = st.clickMode === 'toggle' ? 'edit' : 'toggle';
+      paint();
+    });
+    tbLeft.appendChild(modeBtn);
+    tbLeft.appendChild(mk('span', 'stream-mode-label', STR.streamToolbarHint, { id: 'stream-btn-hint' }));
+    var tbRight = mk('div', 'stream-btn-toolbar-right');
+    var addBtn = mk('button', 'timer-btn primary stream-btn-add', STR.homeSiteAdd, { type: 'button', id: 'stream-btn-add' });
+    addBtn.addEventListener('click', openAddPicker);
+    tbRight.appendChild(addBtn);
+    toolbar.appendChild(tbLeft);
+    toolbar.appendChild(tbRight);
+    box.parentNode.insertBefore(toolbar, box);
+  }
   function paint() {
-    streamRenderButtons(box, st.groups, { locked: !st.controlOn, onToggle: toggle });
+    var modeBtn = root.querySelector('#stream-btn-mode');
+    var hintEl = root.querySelector('#stream-btn-hint');
+    var isEdit = st.clickMode === 'edit';
+    if (modeBtn) {
+      modeBtn.textContent = isEdit ? STR.streamModeDoneAction : STR.streamModeEditAction;
+      modeBtn.classList.toggle('is-edit', isEdit);
+      modeBtn.setAttribute('aria-pressed', isEdit ? 'true' : 'false');
+    }
+    if (hintEl) {
+      hintEl.textContent = isEdit ? STR.streamToolbarEditHint : STR.streamToolbarHint;
+    }
+    streamRenderButtons(box, st.groups, {
+      locked: !st.controlOn,
+      onToggle: toggle,
+      onEdit: openSiteEditor,
+      clickMode: st.clickMode,
+      showCornerInspect: true
+    });
     while (modeLine.firstChild) modeLine.removeChild(modeLine.firstChild);
     if (!st.controlOn) {
       modeLine.appendChild(document.createTextNode(STR.sendNone + ' '));
@@ -385,16 +566,16 @@ function initStreamButtons() {
       on.disabled = !can.write;
       on.addEventListener('click', function () {
         call('obs.setControl', { enabled: true }).then(function (res) {
-          if (!res || res.ok === false) window.alert(STR.sendSwitchError(res && res.error));
+          if (!res || res.ok === false) panelWindow(root).alert(STR.sendSwitchError(res && res.error));
           refresh();
-        }).catch(function () { window.alert(STR.sendFailed); });
+        }).catch(function () { panelWindow(root).alert(STR.sendFailed); });
       });
       modeLine.appendChild(on);
     }
     allStart.disabled = !st.controlOn || !can.write || !st.ids.length;
   }
   function refresh() {
-    if (busy) return Promise.resolve();
+    if (busy || panelDocument(root).hidden || root.offsetParent === null) return Promise.resolve();
     busy = true;
     return Promise.all([
       call('engine.listTargets').then(function (r) { st.targets = Array.isArray(r) ? r : []; }).catch(function () {}),
@@ -413,10 +594,10 @@ function initStreamButtons() {
       paint();
     }).then(function () { busy = false; }, function () { busy = false; });
   }
-  // 押した直後は状態がすぐ変わるので、少しの間だけ読み直す（1・3・6・10 秒後）
+  // 配信操作後の保険更新は1回だけ。イベントが届いたら取り消す。
   function afterAction() {
     burst.forEach(clearTimeout);
-    burst = [1000, 3000, 6000, 10000].map(function (ms) { return setTimeout(function () { refresh(); }, ms); });
+    burst = [setTimeout(function () { if (root.offsetParent && !panelDocument(root).hidden) refresh(); }, 3000)];
   }
   function toggle(group) {
     if (!st.controlOn || !can.write) return;
@@ -427,7 +608,7 @@ function initStreamButtons() {
   }
   allStart.addEventListener('click', function () {
     if (!st.controlOn || !can.write || !st.ids.length) return;
-    if (!window.confirm(STR.homeStartConfirm(st.groups.filter(function (g) { return g.enabled; }).map(function (g) { return g.label; }).join('、')))) return;
+    if (!panelWindow(root).confirm(STR.homeStartConfirm(st.groups.filter(function (g) { return g.enabled; }).map(function (g) { return g.label; }).join('、')))) return;
     say(STR.homeBroadcastWait);
     if (failedCtl) failedCtl.clear();
     call('broadcast.start', { destinationIds: st.ids, confirmed: true }).then(function (res) {
@@ -439,16 +620,17 @@ function initStreamButtons() {
     hubApi().subscribe(function (msg) {
       var name = msg && msg.name;
       if (['engine.target.changed', 'broadcast.result', 'broadcast.stopped', 'modes.changed', 'stream.started', 'stream.stopped'].indexOf(name) === -1) return;
+      burst.forEach(clearTimeout); burst = [];
       if (evTimer) return;
-      evTimer = setTimeout(function () { evTimer = null; if (root.offsetParent) refresh(); }, 400);
+      evTimer = setTimeout(function () { evTimer = null; if (root.offsetParent && !panelDocument(root).hidden) refresh(); }, 400);
     });
   }
   refresh();
   // 起動直後は OBS・プラグインがまだ揃っていないことがあるので、最初だけ少し早めに読み直す
-  [2000, 5000, 9000].forEach(function (ms) { setTimeout(refresh, ms); });
-  setInterval(function () { if (root.offsetParent && !document.hidden) refresh(); }, 15000);
+  setTimeout(refresh, 3000);
+  setInterval(function () { if (root.offsetParent && !panelDocument(root).hidden) refresh(); }, 15000);
 }
 
-if (typeof module === 'object' && module.exports) module.exports = { streamGroups: streamGroups, streamStatsText: streamStatsText, streamResultSummary: streamResultSummary, streamResultText: streamResultText, streamMergeRetry: streamMergeRetry, streamSiteLiveMap: streamSiteLiveMap };
+if (typeof module === 'object' && module.exports) module.exports = { streamGroups: streamGroups, streamStatsText: streamStatsText, streamResultSummary: streamResultSummary, streamResultText: streamResultText, streamMergeRetry: streamMergeRetry, streamSiteLiveMap: streamSiteLiveMap, streamResumeDisabledOutput: streamResumeDisabledOutput, streamRenderButtons: streamRenderButtons };
 
 if (typeof registerPanel === 'function') registerPanel('destinations', initStreamButtons);

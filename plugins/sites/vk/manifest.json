@@ -1,0 +1,92 @@
+{
+  "id": "vk",
+  "name": "VK",
+  "category": "destination",
+  "version": "0.1.0",
+  "tier": "standard",
+  "manifestVersion": 2,
+  "runtime": "inproc",
+  "secrets": [
+    "cookies.vk-main",
+    "vk.config"
+  ],
+  "roles": {
+    "site": {
+      "main": "site.js",
+      "provides": [
+        "stream.site@1",
+        "ui.panel@1"
+      ],
+      "subscribes": [
+        "auth.updated",
+        "plugin.dataChanged"
+      ],
+      "secrets": [
+        "cookies.vk-main",
+        "vk.config"
+      ],
+      "timeouts": {
+        "updateTitle": 20000,
+        "updateMetadata": 20000
+      },
+      "defaultMode": "live",
+      "actions": {
+        "getStatus": "read",
+        "checkAuth": "read",
+        "openLogin": "write"
+      },
+      "panels": [
+        {
+          "name": "status",
+          "title": "VK",
+          "file": "ui/panel.html"
+        }
+      ],
+      "needs": [
+        "secrets",
+        "external.open"
+      ],
+      "external": {
+        "hosts": [
+          "live.vkvideo.ru"
+        ]
+      }
+    }
+  },
+  "audience": "public",
+  "stability": "experimental",
+  "site": {
+    "id": "vk",
+    "name": "VK",
+    "order": 11,
+    "tier": "extra",
+    "ingest": [
+      {
+        "label": "VK Live (MyCDN)",
+        "url": "rtmp://vsu.mycdn.me/input/",
+        "helpUrl": "https://live.vkvideo.ru/"
+      },
+      {
+        "label": "標準 (MyCDN)",
+        "url": "rtmp://ovsu.mycdn.me/input/",
+        "helpUrl": "https://live.vkvideo.ru/"
+      }
+    ],
+    "keyHelpUrl": "https://live.vkvideo.ru/",
+    "addHint": "OBS の設定と同じサーバー URL（rtmp://ovsu.mycdn.me/input/）とストリームキーを使います。題名変更は Marust 拡張で live.vkvideo.ru のログインを同期してください。",
+    "tosUrl": null,
+    "login": {
+      "type": "cookie",
+      "needed": "optional",
+      "for": [
+        "題名",
+        "カテゴリ"
+      ]
+    },
+    "apiHosts": [
+      "api.live.vkvideo.ru",
+      "live.vkvideo.ru"
+    ]
+  },
+  "coreApi": 2
+}

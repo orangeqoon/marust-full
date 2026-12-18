@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Marust 音声認識 (Chrome)</title>
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    body {
+      margin: 0;
+      padding: 10px;
+      font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+      background: #141821;
+      color: #e6ebf5;
+      font-size: 13px;
+      user-select: none;
+    }
+    .bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .leds {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .led-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: #b8c2d6;
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #555f73;
+      transition: background-color 0.2s, box-shadow 0.2s;
+    }
+    .dot.on {
+      background: #3dd68c;
+      box-shadow: 0 0 6px #3dd68c;
+    }
+    .dot.warn {
+      background: #f5a623;
+      box-shadow: 0 0 6px #f5a623;
+    }
+    .controls {
+      display: flex;
+      gap: 6px;
+    }
+    button {
+      border: 1px solid #354057;
+      border-radius: 4px;
+      background: #232b3b;
+      color: #e6ebf5;
+      padding: 5px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.start {
+      background: #238636;
+      border-color: #2ea043;
+    }
+    button.stop {
+      background: #b62324;
+      border-color: #da3633;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .transcript-box {
+      background: #0d1118;
+      border: 1px solid #2b3447;
+      border-radius: 6px;
+      padding: 10px;
+      min-height: 170px;
+      max-height: 230px;
+      overflow-y: auto;
+      user-select: text;
+      line-height: 1.5;
+    }
+    .interim {
+      color: #8b98b1;
+      font-style: italic;
+      min-height: 20px;
+      margin-bottom: 6px;
+    }
+    .final-line {
+      color: #e6ebf5;
+      padding: 2px 0;
+      border-bottom: 1px dashed #1e2534;
+    }
+    .hint {
+      margin-top: 8px;
+      font-size: 11px;
+      color: #7d89a0;
+    }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <div class="leds">
+      <span class="led-item"><span id="ws-dot" class="dot"></span>Marust</span>
+      <span class="led-item"><span id="mic-dot" class="dot"></span>認識中</span>
+      <span id="lang-label" class="led-item">ja-JP</span>
+    </div>
+    <div class="controls">
+      <button id="start-btn" type="button" class="start">START</button>
+      <button id="stop-btn" type="button" class="stop">STOP</button>
+    </div>
+  </div>
+
+  <div class="transcript-box">
+    <div id="interim-text" class="interim">Marust に接続中...</div>
+    <div id="final-list"></div>
+  </div>
+  <div class="hint">※ このウィンドウは Marust 専用プロファイルで動作しています（閉じると音声認識が止まります）。</div>
+
+  <script src="/recognizer.js"></script>
+</body>
+</html>

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>Kick ホスト自動コメント</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <main class="panel">
+    <header class="header">
+      <div>
+        <h1>Kick ホスト自動コメント</h1>
+        <p class="sub">他配信者からホスト（レイド）を受けた際、チャット欄へ自動でお礼＆紹介URLを投稿します。</p>
+      </div>
+      <div class="status-wrap">
+        <span id="rt-badge" class="badge">未接続</span>
+        <button id="reconnect-btn" type="button" class="btn-secondary">再接続</button>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="row">
+        <label class="toggle">
+          <input id="enabled" type="checkbox">
+          <span>自動コメントを有効にする</span>
+        </label>
+        <label class="toggle">
+          <input id="use-ai" type="checkbox">
+          <span>Groq AI で毎回ユニークな紹介文を作成 <small id="ai-badge" class="ai-badge"></small></span>
+        </label>
+      </div>
+
+      <label class="field">
+        <span>監視する Kick チャンネル名（空欄時は kick.oauth から自動取得）</span>
+        <input id="channel-slug" type="text" placeholder="例: orangeqoon">
+      </label>
+
+      <label class="field">
+        <span>テンプレート（AIオフ時・AI失敗時のフォールバック / 200文字上限）</span>
+        <textarea id="template" rows="3" placeholder="{name}さん、{viewers}人でのホストありがとうございます！ → {url}"></textarea>
+        <small class="hint">使える変数: <code>{name}</code> <code>{login}</code> <code>{viewers}</code> <code>{url}</code></small>
+      </label>
+
+      <div class="grid-2">
+        <label class="field">
+          <span>最小視聴者数</span>
+          <input id="min-viewers" type="number" min="0" max="10000">
+        </label>
+        <label class="field">
+          <span>連続投稿クールダウン（秒）</span>
+          <input id="cooldown-sec" type="number" min="0" max="3600">
+        </label>
+      </div>
+
+      <div class="actions">
+        <button id="save-btn" type="button" class="btn-primary">設定を保存</button>
+        <span id="save-msg" class="msg"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>テスト送信</h2>
+      <div class="grid-3">
+        <label class="field">
+          <span>配信者 ID (slug)</span>
+          <input id="test-login" type="text" value="orangeqoon">
+        </label>
+        <label class="field">
+          <span>表示名</span>
+          <input id="test-name" type="text" value="orangeqoon">
+        </label>
+        <label class="field">
+          <span>人数</span>
+          <input id="test-viewers" type="number" min="0" value="12">
+        </label>
+      </div>
+      <div class="actions">
+        <button id="dryrun-btn" type="button" class="btn-secondary">生成プレビュー（送信しない）</button>
+        <button id="live-test-btn" type="button" class="btn-secondary">本番チャットへテスト投稿</button>
+      </div>
+      <div id="test-output" class="preview"></div>
+    </section>
+
+    <section class="card">
+      <h2>直近の履歴</h2>
+      <ul id="history-list" class="history"></ul>
+    </section>
+  </main>
+  <script src="panel.js"></script>
+</body>
+</html>

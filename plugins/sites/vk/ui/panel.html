@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <script src="panel-state.js"></script>
+  <meta charset="utf-8">
+  <title>VK</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <h1>VK</h1>
+  <p id="recovery-state" role="status">接続状態を確認しています…</p>
+  <p id="recovery-guide">Marust 拡張のあるブラウザで live.vkvideo.ru にログインすると認証情報が自動同期されます。</p>
+  <dl>
+    <dt>設定</dt>
+    <dd id="configured">-</dd>
+    <dt>チャンネル</dt>
+    <dd id="channel">-</dd>
+    <dt>最後の更新</dt>
+    <dd id="result" aria-live="polite">-</dd>
+    <dt>時刻</dt>
+    <dd id="at">-</dd>
+  </dl>
+  <p class="actions">
+    <button id="refresh" type="button">更新</button>
+    <button id="open-login" type="button">VK を開く</button>
+  </p>
+  <script src="theme-apply.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

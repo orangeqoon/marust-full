@@ -8,10 +8,12 @@
  */
 
 const { createChat } = require('./lib/chat');
+const connection = require('./lib/connection').createPlugin();
 
 const plugin = {
   inlet: null,
   load(ctx) {
+    connection.load(ctx);
     const states = ctx.pluginStates;
     plugin.inlet = createChat({
       bus: ctx.bus,
@@ -22,9 +24,10 @@ const plugin = {
       isOwnerLive: (id) => !states || states.modeOf(id) === 'live'
     });
   },
-  start() {},
-  stop() {},
-  destroy() { plugin.inlet = null; },
+  start() { connection.start(); },
+  stop() { connection.stop(); },
+  destroy() { connection.destroy(); plugin.inlet = null; },
+  actions: connection.actions,
   health() { return { ok: true }; }
 };
 

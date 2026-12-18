@@ -2,6 +2,7 @@
 
 // プラグイン一覧（開発者の表。K3 で本体の ui/panels/plugins.js から移した）。読むだけ。
 var box = document.getElementById('plugins');
+var panelActive = true;
 
 function escapeHtml(value) {
   return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
@@ -32,5 +33,11 @@ function refresh() {
 }
 
 refresh();
-setInterval(refresh, 1000);
-window.marust.onEvent(function () { refresh(); });
+window.addEventListener('message', function (event) {
+  var msg = event && event.data;
+  if (!msg || msg.type !== 'marust:panel-activity') return;
+  panelActive = msg.active !== false;
+  if (panelActive) refresh();
+});
+setInterval(function () { if (panelActive) refresh(); }, 1000);
+window.marust.onEvent(function () { if (panelActive) refresh(); });

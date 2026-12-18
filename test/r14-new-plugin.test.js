@@ -47,7 +47,7 @@ function runGenerated(id) {
     const plain = Object.fromEntries(plan('demo-y', false));
     assert.strictEqual(JSON.parse(plain['plugins/demo-y/manifest.json']).site, undefined);
     assert.ok(!/updateMetadata/.test(plain['plugins/demo-y/index.js']));
-    assert.strictEqual(Object.keys(plain).length, 6);
+    assert.strictEqual(Object.keys(plain).length, 7);
   });
 
   await test('ひな形が AGENTS.md を作り、中に「秘密」と ctx.secrets の語がある', () => {
@@ -68,7 +68,7 @@ function runGenerated(id) {
     try {
       const made = generate({ id: id, root: ROOT });
       assert.strictEqual(made.ok, true, JSON.stringify(made));
-      assert.strictEqual(made.files.length, 6);
+      assert.strictEqual(made.files.length, 7);
       const run = runGenerated(id);
       assert.strictEqual(run.status, 0, run.stdout + run.stderr);
       const before = fs.readFileSync(path.join(ROOT, 'plugins', id, 'manifest.json'), 'utf8');

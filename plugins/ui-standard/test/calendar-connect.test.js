@@ -1,0 +1,10 @@
+'use strict';
+const assert=require('assert');const {createCalendarConnection}=require('../shell/core/calendar-connect');
+const fs=require('fs'),path=require('path');
+const normalizeEol=s=>s.replace(/\r\n/g,'\n');
+assert.strictEqual(normalizeEol(fs.readFileSync(path.join(__dirname,'../shell/core/calendar-connect.js'),'utf8')),normalizeEol(fs.readFileSync(path.join(__dirname,'../../../../marust-plugins/plugins/timer/ui/calendar-connect.js'),'utf8')),'timer and shell must share the same reconnect protocol');
+(async()=>{let done=false,notify,starts=0;const timers=new Map();let serial=0;const states=[];
+const link=createCalendarConnection({call:async(method)=>{if(method==='auth.reauthStart'){starts++;return {ok:true,site:'google',jobId:'one',state:'pending'}}return {ok:true,site:'google',jobId:'one',state:done?'succeeded':'pending'}},subscribe:fn=>{notify=fn;return ()=>{}},onState:s=>states.push(s),setTimeout:(fn,ms)=>{timers.set(++serial,{fn,ms});return serial},clearTimeout:id=>timers.delete(id)});
+const first=link.start();link.start();for(let i=0;i<20;i++)await Promise.resolve();assert.strictEqual(starts,1);assert.strictEqual(states.at(-1).state,'pending');assert.ok([...timers.values()].some(t=>t.ms===15000),'pending auth uses bounded operation polling');
+done=true;notify({name:'auth.reauthCompleted',payload:{jobId:'other',site:'google'}});await Promise.resolve();assert.strictEqual(states.at(-1).state,'pending');notify({name:'auth.reauthCompleted',payload:{jobId:'one',site:'google'}});assert.strictEqual((await first).ok,true);assert.strictEqual(states.at(-1).state,'succeeded');assert.strictEqual(timers.size,0);link.dispose();
+let opened=0;const resumed=createCalendarConnection({call:async method=>{if(method==='auth.reauthStart')opened++;return {ok:false,error:'not-found'}},onState(){}});await resumed.resume();assert.strictEqual(opened,0,'render/resume cannot start OAuth');resumed.dispose();console.log('calendar connection: >RPC lifetime job, duplicate, event ID, resume, cleanup PASS')})().catch(e=>{console.error(e);process.exitCode=1});

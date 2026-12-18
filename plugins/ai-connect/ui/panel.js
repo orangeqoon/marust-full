@@ -6,6 +6,7 @@ var codeEl = document.getElementById('ai-pair-code');
 var statusEl = document.getElementById('ai-pair-status');
 var timer = null;
 var isWindow = false;
+var panelActive = true;
 
 function refresh() {
   window.marust.call('hub.getState', {}).then(function (state) {
@@ -47,4 +48,10 @@ buttonEl.addEventListener('click', function () {
 });
 
 refresh();
-setInterval(refresh, 5000);
+window.addEventListener('message', function (event) {
+  var msg = event && event.data;
+  if (!msg || msg.type !== 'marust:panel-activity') return;
+  panelActive = msg.active !== false;
+  if (panelActive) refresh();
+});
+setInterval(function () { if (panelActive) refresh(); }, 5000);

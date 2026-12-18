@@ -43,6 +43,22 @@ status
 
 Stream Deck の作業フォルダが `cli/` でなくても、cmd が自分の隣の `marust.js` を起動する。
 
+# 翻訳プラグインの画面なし診断
+
+作者版の `chat-kick-translator` を、画面を開いたり設定を書き換えたりせずに確認する。既存の `marust.js call` を読み取り専用で使い、わんコメ橋は localhost の状態 API を GET するだけ。コメント本文・設定値・トークンは出力しない。
+
+```text
+node cli/translation-doctor.js
+node cli/translation-doctor.js --json
+node cli/translation-doctor.js --json --port 18770 --onecomme-port 11180 --timeout 3000
+```
+
+`--json` は bounded な機械可読レポート、既定は段階ごとの人向け要約。`--port` は丸スト窓口、`--onecomme-port` はわんコメの既定ポート、`--timeout` は各読み取りの上限（250〜10000ms）。登録されていない、読み取り口が使えない、権限で拒否された状態は成功とは扱わず、段階と次の対処に明示する。
+
 # code-map（関数の地図）
 
 `node cli/code-map.js <ファイルかフォルダ> [--min n] [--depth n] [--big [n]] [--json] [--all]`（`npm run map -- <ファイル>`）。大きい .js の関数・クラス・メソッドを「開始行-終了行」つきで一覧にする。丸ごと読む前に場所を見るための開発用の道具で、Node の標準だけで動く（自前の字句解析のため、取りこぼす書き方はファイル先頭のコメントに書いてある）。
+
+## 翻訳の隔離試験をまとめて実行
+
+`node cli/translation-check.js`（機械向けは `--json`）で、診断・翻訳・メニュー生成・橋・同期・実API経路・非表示Electronパネルを順に試験します。ユーザーの丸スト、わんコメ、OBSには接続せず、画面も前面に出しません。各試験に時間上限があり、失敗した試験名とファイルを返します。`--no-ui` は明示的なUI試験省略で、完全確認とは扱いません。

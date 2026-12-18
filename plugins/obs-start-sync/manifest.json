@@ -1,0 +1,58 @@
+{
+  "id": "obs-start-sync",
+  "name": "OBS配信開始連動",
+  "category": "tool",
+  "tags": [
+    "OBS",
+    "配信開始",
+    "連動",
+    "sync"
+  ],
+  "version": "0.4.1",
+  "tier": "standard",
+  "manifestVersion": 2,
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "integration",
+  "feature": {
+    "label": "OBS配信開始連動",
+    "hint": "OBS側の配信開始ボタンで配信が始まったとき、Marustの「配信開始に含める」がONで未配信の配信先（YouTubeや未リンク出力等）を自動開始します。",
+    "level": "standard",
+    "activation": "live",
+    "group": "stream",
+    "order": 58
+  },
+  "needs": [
+    "obs.events",
+    "obs.read",
+    "api.call",
+    "peers",
+    "storage"
+  ],
+  "peers": {
+    "methods": [
+      "getStatus"
+    ]
+  },
+  "defaultMode": "live",
+  "audience": "public",
+  "stability": "stable",
+  "actions": {
+    "getStatus": "read",
+    "saveConfig": "write",
+    "syncNow": "write",
+    "notifyTwitchOffline": "write"
+  },
+  "api": {
+    "calls": [
+      "engine.listTargets",
+      "engine.targetStats",
+      "engine.setEnabled",
+      "engine.stop",
+      "destination.start",
+      "engine.start",
+      "plugin.raid-twitch.suppressNext"
+    ]
+  },
+  "coreApi": 2
+}

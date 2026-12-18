@@ -2,8 +2,9 @@
 
 /**
  * 題名と配信中サイトのオーバーレイ。
- * session.* と ctx.sessions.view() で題名、
+ * session.* / stream.metadata.changed と ctx.sessions.view() で題名、
  * engine.target.changed のあと ctx.destinations.list() で配信中のサイト名を1文字列にする。
+ * セッションが止まっていても、直前の題名と metadata の題名は残す。
  * fields は文字列だけ。秘密は載しない。
  */
 
@@ -22,11 +23,14 @@ function compareText(a, b) {
 
 function createOverlayBasic() {
   let ctx = null;
+  let lastTitle = '';
   const fallback = new Map();
 
   function publishTitle(value) {
     if (!ctx || !ctx.overlay || typeof ctx.overlay.publish !== 'function') return;
-    ctx.overlay.publish('title', { title: clip(value) });
+    const title = clip(value);
+    lastTitle = title;
+    ctx.overlay.publish('title', { title: title });
   }
 
   function publishSites(value) {
@@ -46,13 +50,11 @@ function createOverlayBasic() {
   }
 
   function titleFrom(name, payload) {
-    if (name === 'session.ended') return '';
     const view = viewSession();
     if (view && view.active === true && typeof view.title === 'string') return view.title;
-    if (view && view.active === false) return '';
     if (payload && typeof payload.title === 'string') return payload.title;
-    if (view && typeof view.title === 'string') return view.title;
-    return '';
+    if (view && typeof view.title === 'string' && view.title) return view.title;
+    return lastTitle;
   }
 
   function listRows() {
@@ -127,11 +129,14 @@ function createOverlayBasic() {
   function destroy() {
     ctx = null;
     fallback.clear();
+    lastTitle = '';
   }
 
   function onEvent(name, payload) {
     if (!ctx || typeof name !== 'string') return;
-    if (name.indexOf('session.') === 0) publishTitle(titleFrom(name, payload));
+    if (name.indexOf('session.') === 0 || name === 'stream.metadata.changed') {
+      publishTitle(titleFrom(name, payload));
+    }
     if (name === 'engine.target.changed') refreshSites(payload || {});
   }
 

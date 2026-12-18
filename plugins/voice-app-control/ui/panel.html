@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>音声アプリ操作</title>
+  <script src="panel-state.js"></script>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <section class="panel-card">
+    <div class="header-row">
+      <h1>音声アプリ操作</h1>
+      <div class="header-controls">
+        <span id="mode-badge" class="badge badge-legacy">モード: legacy</span>
+        <button id="global-enabled-btn" type="button" class="toggle-off" aria-pressed="false">全体: OFF</button>
+        <button id="detect-btn" type="button">稼働状態を再確認</button>
+        <button id="refresh-btn" type="button">再読込</button>
+      </div>
+    </div>
+    <div class="sub-row">
+      <span id="inlet-status">音声入力 (voice-inlet): 待機中</span>
+      <span id="perm-status"></span>
+    </div>
+  </section>
+
+  <div id="load-error-banner" class="banner banner-warn" role="alert" hidden></div>
+  <div id="smtc-hint-banner" class="banner banner-info" role="status" hidden></div>
+
+  <section class="panel-card">
+    <div class="toolbar-grid">
+      <div class="toolbar-row">
+        <button id="add-cmd-btn" type="button" class="primary">＋コマンドを追加</button>
+        <input id="search-input" type="text" class="grow" placeholder="合言葉・名前・対象で絞り込み" autocomplete="off">
+        <label class="inline-label">重複抑止(秒)
+          <input id="setting-dedupe-sec" type="number" min="0" step="0.5" value="3">
+        </label>
+        <label class="inline-label">発話有効(秒)
+          <input id="setting-max-age-sec" type="number" min="0" step="1" value="30">
+        </label>
+        <button id="save-settings-btn" type="button">設定を保存</button>
+      </div>
+      <div class="toolbar-row">
+        <input id="phrase-test-input" type="text" class="grow" placeholder="発話テキストを入力（例: キッチンカメラ付けて）" autocomplete="off">
+        <button id="phrase-test-btn" type="button">照合を試す</button>
+      </div>
+      <div id="phrase-test-result" class="preview-result" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section id="editor-panel" class="panel-card editor-panel" data-editing="false" hidden>
+    <div class="section-header">
+      <h2 id="editor-title">コマンドを追加</h2>
+      <label class="inline-label">プリセット雛形
+        <select id="preset-select">
+          <option value="">-- 雛形を選択 --</option>
+          <option value="ivcam_start">iVCam 起動</option>
+          <option value="ivcam_stop">iVCam 終了</option>
+          <option value="mediamonkey_play">MediaMonkey 再生</option>
+          <option value="mediamonkey_pause">MediaMonkey 一時停止</option>
+          <option value="musicbee_play">MusicBee 再生</option>
+          <option value="musicbee_pause">MusicBee 一時停止</option>
+          <option value="open_url">URL を開く</option>
+          <option value="run_bat">.bat 実行</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="form-grid">
+      <label class="field-row">
+        <span class="field-label">表示名</span>
+        <input id="edit-name" type="text" placeholder="例: キッチンカメラ起動" autocomplete="off">
+      </label>
+
+      <div class="field-row">
+        <span class="field-label">有効状態</span>
+        <label class="checkbox-line">
+          <input id="edit-enabled" type="checkbox" checked>
+          <span>このコマンドを有効にする</span>
+        </label>
+      </div>
+
+      <label class="field-row full">
+        <span class="field-label">合言葉（改行またはカンマ区切りで複数登録）</span>
+        <textarea id="edit-phrases" rows="2" placeholder="キッチンカメラ付けて&#10;キッチンカメラ起動"></textarea>
+      </label>
+
+      <label class="field-row">
+        <span class="field-label">操作種別</span>
+        <select id="edit-action-type">
+          <option value="app_start">アプリ起動 (app_start)</option>
+          <option value="app_stop">アプリ終了 (app_stop)</option>
+          <option value="media_play">メディア再生 (media_play)</option>
+          <option value="media_pause">メディア一時停止 (media_pause)</option>
+          <option value="media_next">次の曲 (media_next)</option>
+          <option value="media_prev">前の曲 (media_prev)</option>
+        </select>
+      </label>
+
+      <label class="field-row">
+        <span class="field-label">対象種別</span>
+        <select id="edit-target-kind">
+          <option value="exe">実行ファイル (.exe)</option>
+          <option value="bat">バッチ (.bat / .cmd)</option>
+          <option value="shortcut">ショートカット (.lnk)</option>
+          <option value="url">Web URL (http/https)</option>
+          <option value="store_app">Store アプリ (AUMID)</option>
+          <option value="process">プロセス名</option>
+          <option value="media_app">メディアアプリ (SMTC)</option>
+        </select>
+      </label>
+
+      <label id="row-target-path" class="field-row full">
+        <span class="field-label">対象パス / URL</span>
+        <input id="edit-target-path" type="text" placeholder="例: C:\Program Files\Example\App.exe または https://example.com" autocomplete="off">
+      </label>
+
+      <label id="row-target-args" class="field-row">
+        <span class="field-label">起動引数（任意・スペース区切り）</span>
+        <input id="edit-target-args" type="text" placeholder="例: --minimized" autocomplete="off">
+      </label>
+
+      <label id="row-target-workdir" class="field-row">
+        <span class="field-label">作業フォルダ（任意）</span>
+        <input id="edit-target-workdir" type="text" placeholder="省略時は対象ファイルのフォルダ" autocomplete="off">
+      </label>
+
+      <label id="row-target-process" class="field-row">
+        <span class="field-label">プロセス名（起動確認・終了対象）</span>
+        <input id="edit-target-process" type="text" placeholder="例: iVCam または MusicBee" autocomplete="off">
+      </label>
+
+      <label id="row-target-appid" class="field-row">
+        <span class="field-label">App ID（Store AUMID / SMTC AppID）</span>
+        <input id="edit-target-appid" type="text" placeholder="例: MediaMonkey.exe または MusicBee.exe" autocomplete="off">
+      </label>
+
+      <div id="row-skip-running" class="field-row">
+        <span class="field-label">二重起動防止</span>
+        <label class="checkbox-line">
+          <input id="edit-skip-running" type="checkbox" checked>
+          <span>すでに起動中ならスキップ</span>
+        </label>
+      </div>
+
+      <label id="row-stop-wait" class="field-row">
+        <span class="field-label">穏やかな終了の待機時間 (ms: 500〜15000)</span>
+        <input id="edit-stop-wait" type="number" min="500" max="15000" step="100" value="3000">
+      </label>
+    </div>
+
+    <p id="editor-error" class="error-text" hidden></p>
+
+    <div class="editor-actions">
+      <button id="save-cmd-btn" type="button" class="primary">保存</button>
+      <button id="cancel-cmd-btn" type="button">キャンセル</button>
+    </div>
+  </section>
+
+  <section id="commands-section" class="panel-card">
+    <div class="section-header">
+      <h2 id="commands-count">登録コマンド一覧 (0 件)</h2>
+    </div>
+    <table id="commands-table">
+      <thead>
+        <tr>
+          <th scope="col">有効</th>
+          <th scope="col">名前 / 合言葉</th>
+          <th scope="col">操作種別</th>
+          <th scope="col">対象・稼働状態</th>
+          <th scope="col">操作</th>
+        </tr>
+      </thead>
+      <tbody id="commands-tbody"></tbody>
+    </table>
+    <p id="commands-empty" class="empty-note">登録されているコマンドはありません。「＋コマンドを追加」または「CSV 取込」から登録できます。</p>
+  </section>
+
+  <section id="csv-section" class="panel-card">
+    <div class="section-header">
+      <h2>CSV 取込 (AppVoice 互換: 言う言葉,start|stop,対象)</h2>
+    </div>
+    <div class="csv-grid">
+      <div class="toolbar-row">
+        <input id="csv-file-path" type="text" class="grow" placeholder="CSV ファイルパス（例: app_voice_commands.csv）" autocomplete="off">
+        <button id="csv-import-btn" type="button">CSV 取込</button>
+      </div>
+      <textarea id="csv-text" rows="2" placeholder="または CSV テキストをここに貼り付け（テキストがある場合はテキストを優先取込します）"></textarea>
+      <p id="csv-result" class="hint" aria-live="polite"></p>
+    </div>
+  </section>
+
+  <section id="logs-section" class="panel-card">
+    <div class="section-header">
+      <h2>直近の認識・実行ログ (最新 20 件)</h2>
+      <button id="refresh-logs-btn" type="button" class="compact">ログ更新</button>
+    </div>
+    <table id="logs-table">
+      <thead>
+        <tr>
+          <th scope="col">時刻</th>
+          <th scope="col">発話 / 元</th>
+          <th scope="col">モード</th>
+          <th scope="col">結果</th>
+          <th scope="col">詳細</th>
+        </tr>
+      </thead>
+      <tbody id="logs-tbody"></tbody>
+    </table>
+    <p id="logs-empty" class="empty-note">まだ認識・実行ログはありません。</p>
+  </section>
+
+  <script src="bridge.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

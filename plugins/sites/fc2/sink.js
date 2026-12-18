@@ -1,6 +1,8 @@
 'use strict';
 
 const qs = require('querystring');
+const fs = require('fs');
+const path = require('path');
 
 const MAX_BODY = 1024 * 1024;
 const MAX_SECRET = 64 * 1024;
@@ -13,6 +15,7 @@ const COOKIE_NAME = 'cookies.fc2-main';
 const CONFIG_NAME = 'fc2.config';
 const PAGE_NAME = 'capture.fc2-main.page';
 const HTTP_NAME = 'capture.fc2-main.fc2-http';
+const WS_NAME = 'capture.fc2-main.fc2-ws';
 const CHANNEL_RE = /^[0-9]{1,16}$/;
 const COOKIE_NAME_RE = /^[!#$%&'*+\-.0-9A-Z^_`a-z|~]{1,128}$/;
 const UA_HTTP = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -283,12 +286,20 @@ function createSinkFc2(deps) {
     const configText = await readRaw(CONFIG_NAME);
     const httpText = await readRaw(HTTP_NAME);
     const pageText = await readRaw(PAGE_NAME);
+    const wsText = await readRaw(WS_NAME);
     const bag = cookieBag(cookieText);
     const channel = channelFromConfig(configText) || channelFromHttp(httpText) || channelFromPage(pageText) || bag.channel;
-    const userName = nameIn(parseObject(configText), 0)
+    let savedName = '';
+    if (ctx && ctx.dataDir) { try { const file = path.join(ctx.dataDir, 'comment-profile.json'); if (fs.statSync(file).size < 2048) savedName = cleanName(JSON.parse(fs.readFileSync(file, 'utf8')).displayName); } catch (_) {} }
+    const userName = savedName || nameIn(parseObject(configText), 0)
       || nameIn(parseObject(httpText), 0)
       || nameIn(parseObject(pageText), 0)
-      || nameIn(parseObject(cookieText), 0);
+      || nameIn(parseObject(cookieText), 0)
+      || nameIn(parseObject(wsText), 0);
+    missingAuth = [];
+    if (!Object.keys(bag.cookies).length) missingAuth.push('cookies');
+    if (!channel) missingAuth.push('channel');
+    if (!userName) missingAuth.push('user-name');
     if (!Object.keys(bag.cookies).length || !channel || !userName) return null;
     return { channel: channel, userName: userName, cookie: cookieHeader(bag.cookies) };
   }
@@ -449,15 +460,41 @@ function createSinkFc2(deps) {
     return { ok: true, configured: last.configured, result: last.result, at: last.at };
   }
 
+  let missingAuth = [];
+  async function diagnose() {
+    const auth = await loadAuth();
+    return { ok: true, configured: !!auth, missing: missingAuth.slice() };
+  }
+  function setDisplayName(input) {
+    const name = cleanName(input && input.displayName);
+    if (!name) return { ok: false, error: 'bad-display-name' };
+    if (!ctx || !ctx.dataDir) return { ok: false, error: 'storage-unavailable' };
+    const file = path.join(ctx.dataDir, 'comment-profile.json');
+    const temp = file + '.tmp-' + process.pid;
+    try {
+      fs.mkdirSync(ctx.dataDir, { recursive: true });
+      fs.writeFileSync(temp, JSON.stringify({ version: 1, displayName: name }), 'utf8');
+      fs.renameSync(temp, file);
+      return { ok: true };
+    } catch (_) { try { fs.unlinkSync(temp); } catch (_) {} return { ok: false, error: 'settings-save-failed' }; }
+  }
+
   return {
-    load(passed) { ctx = passed || null; },
+    load(passed) {
+      ctx = passed || null;
+      if (ctx && ctx.api) ctx.api.register('fc2comment.setDisplayName', setDisplayName, {
+        access: 'write', windowOnly: true, description: 'FC2コメント表示名を保存する（投稿しない）',
+        params: { displayName: { type: 'string', required: true, max: 80 } }
+      });
+    },
     start() {},
     stop() {},
     destroy() { ctx = null; },
     health() { return { ok: true, detail: 'sink-fc2' }; },
     sendComment: sendComment,
     getStatus: getStatus,
-    actions: { getStatus: getStatus }
+    setDisplayName: setDisplayName,
+    actions: { getStatus: getStatus, diagnose: diagnose, setDisplayName: setDisplayName }
   };
 }
 

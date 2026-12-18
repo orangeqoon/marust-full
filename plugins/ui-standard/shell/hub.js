@@ -46,7 +46,14 @@ function initDevReload() {
     if (msg && msg.name === 'ui.themeChanged') { initTheme(); return; }
     if (!msg || msg.name !== 'ui.reloadRequested' || !msg.payload) return;
     if (msg.payload.target === 'all') {
-      window.location.reload();
+      // fallback.js が購読して location.replace で再読み込みするため、二重リロードを避ける
+      if (!window.marustShell) {
+        if (typeof flushAndFreezePersistLevelLayout === 'function') {
+          Promise.resolve(flushAndFreezePersistLevelLayout()).catch(function () {}).then(function () { window.location.reload(); });
+        } else {
+          window.location.reload();
+        }
+      }
     } else if (msg.payload.target === 'theme') {
       initTheme();
       var links = document.querySelectorAll('link[rel="stylesheet"]');

@@ -1,0 +1,56 @@
+{
+  "manifestVersion": 2,
+  "id": "voice-obs-control",
+  "name": "音声OBS操作",
+  "version": "0.1.0",
+  "category": "tool",
+  "tags": ["音声操作", "OBS", "シーン", "AI返答"],
+  "tier": "advanced",
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "ui",
+  "audience": "public",
+  "stability": "beta",
+  "defaultMode": "shadow",
+  "coreApi": 2,
+  "feature": {
+    "label": "音声OBS操作",
+    "hint": "音声認識で OBS のシーン切替・ソース表示・ミュート・録画・Grokシグナル・AI返答連動を操作します。",
+    "level": "advanced",
+    "activation": "live",
+    "group": "voice",
+    "order": 66,
+    "openPanel": "plugin:voice-obs-control:main"
+  },
+  "provides": ["ui.panel@1"],
+  "requires": [],
+  "subscribes": ["plugin.dataChanged"],
+  "secrets": ["obs.websocket"],
+  "needs": ["storage", "events.emit", "logger", "secrets"],
+  "actions": {
+    "getState": "read",
+    "listCommands": "read",
+    "matchPreview": "read",
+    "getLogs": "read",
+    "getSettings": "read",
+    "saveSettings": "write",
+    "reloadCsv": "write",
+    "testCommand": "write",
+    "checkAiLink": "write"
+  },
+  "panels": [
+    {
+      "name": "main",
+      "title": "音声OBS操作",
+      "file": "ui/panel.html",
+      "menu": {
+        "key": "voice-obs-control",
+        "title": "音声OBS操作…",
+        "desc": "声で OBS のシーン・ソース・録画・シグナル・AI返答連動を制御します。",
+        "order": 66,
+        "in": "tools",
+        "min": "advanced"
+      }
+    }
+  ]
+}

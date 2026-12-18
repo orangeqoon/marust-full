@@ -4,7 +4,8 @@
   var names = ['bg', 'panel', 'panel-2', 'line', 'line-2', 'text', 'muted', 'accent', 'ok', 'warn', 'skip', 'danger', 'input-bg', 'tab-bar-bg', 'tab-active-bg', 'tab-inactive-bg'];
   var color = /^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))$/;
   window.addEventListener('message', function (event) {
-    if (event.source !== parent) return;
+    var opener = window.top && window.top.opener;
+    if (event.source !== parent && (!opener || event.source !== opener)) return;
     var msg = event.data;
     if (!msg || typeof msg !== 'object' || msg.type !== 'marust:event' || msg.name !== 'theme') return;
     var t = msg.payload || {};

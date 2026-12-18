@@ -12,6 +12,7 @@ const { ID_RE } = require('../plugin-surface');
 
 function createReload(S) {
   const { externalRoot, records, byId, recLog, setLastError, st } = S;
+  const discoverNew = (...args) => S.fn.discoverNew(...args);
   const loadAll = (...args) => S.fn.loadAll(...args);
   const loadOne = (...args) => S.fn.loadOne(...args);
   const pruneSiblings = (...args) => S.fn.pruneSiblings(...args);
@@ -81,6 +82,41 @@ function createReload(S) {
       }
       const group = await reloadGroup(id);
       group.forEach((row) => { done.add(row.id); results.push(row); });
+    }
+    const added = discoverNew();
+    for (const rec of added) {
+      if (!rec || done.has(rec.id)) continue;
+      const manifest = rec.manifest || {};
+      const v2Inproc = manifest.manifestVersion === 2 && manifest.runtime === 'inproc';
+      if (rec.status === 'data') {
+        done.add(rec.id);
+        results.push({ id: rec.id, result: 'ok', message: 'data' });
+        continue;
+      }
+      if (rec.status !== 'accepted' || (manifest.kind !== 'site' && !v2Inproc)) continue;
+      if (skip && skip(rec.id)) {
+        done.add(rec.id);
+        results.push({ id: rec.id, result: 'skip', message: 'streaming-slot' });
+        continue;
+      }
+      done.add(rec.id);
+      try {
+        await loadOne(rec);
+        if (rec.reason === 'legacy-not-loaded' || rec.reason === 'tier-not-loaded') {
+          results.push({ id: rec.id, result: 'skip', message: rec.reason });
+        } else {
+          const ok = rec.status === 'running';
+          const out = { id: rec.id, result: ok ? 'ok' : 'error', message: rec.status };
+          if (!ok && rec.lastError) out.error = { message: rec.lastError.message, where: rec.lastError.where };
+          results.push(out);
+        }
+      } catch (err) {
+        rec.status = 'load-failed';
+        rec.reason = 'load-failed';
+        setLastError(rec, err);
+        recLog(rec, 'error', 'load-failed');
+        results.push({ id: rec.id, result: 'error', message: 'load-failed', error: { message: rec.lastError.message, where: rec.lastError.where } });
+      }
     }
     return results;
   }

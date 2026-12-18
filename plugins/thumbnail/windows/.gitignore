@@ -1,0 +1,4 @@
+out/
+stage/
+*.pfx
+*.cer

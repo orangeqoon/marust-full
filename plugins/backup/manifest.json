@@ -6,7 +6,7 @@
     "バックアップ",
     "設定"
   ],
-  "version": "1.0.0",
+  "version": "1.0.5",
   "tier": "basic",
   "manifestVersion": 2,
   "runtime": "inproc",

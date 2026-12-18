@@ -1,0 +1,67 @@
+{
+  "manifestVersion": 2,
+  "id": "voice-display-brightness",
+  "name": "音声ディスプレイ明るさ操作",
+  "version": "0.1.0",
+  "category": "tool",
+  "tags": [
+    "音声操作",
+    "ディスプレイ",
+    "明るさ",
+    "モニター",
+    "ゆかコネ"
+  ],
+  "tier": "advanced",
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "ui",
+  "audience": "public",
+  "stability": "beta",
+  "defaultMode": "legacy",
+  "coreApi": 2,
+  "feature": {
+    "label": "音声ディスプレイ明るさ操作",
+    "hint": "ゆかコネ等の音声認識（voice-inlet）で「ディスプレイ明るさ変更 90%」などの合言葉を受け取り、PCモニターの明るさを変更します。",
+    "level": "advanced",
+    "activation": "live",
+    "group": "voice",
+    "order": 66,
+    "openPanel": "plugin:voice-display-brightness:main"
+  },
+  "provides": [
+    "ui.panel@1"
+  ],
+  "requires": [],
+  "subscribes": [
+    "plugin.dataChanged"
+  ],
+  "needs": [
+    "storage",
+    "events.emit",
+    "logger"
+  ],
+  "actions": {
+    "getState": "read",
+    "parsePreview": "read",
+    "getLogs": "read",
+    "probeMonitors": "read",
+    "saveSettings": "write",
+    "toggleEnabled": "write",
+    "setBrightness": "write"
+  },
+  "panels": [
+    {
+      "name": "main",
+      "title": "音声ディスプレイ明るさ",
+      "file": "ui/panel.html",
+      "menu": {
+        "key": "voice-brightness",
+        "title": "音声ディスプレイ明るさ…",
+        "desc": "声でPCディスプレイの明るさ（%）を変更します（合言葉ベース・誤爆防止設計）。",
+        "order": 66,
+        "in": "tools",
+        "min": "advanced"
+      }
+    }
+  ]
+}

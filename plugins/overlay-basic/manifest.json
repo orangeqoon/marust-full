@@ -5,7 +5,7 @@
   "tags": [
     "オーバーレイ"
   ],
-  "version": "0.1.0",
+  "version": "0.1.7",
   "tier": "standard",
   "manifestVersion": 2,
   "runtime": "inproc",
@@ -32,14 +32,17 @@
       ],
       "menu": {
         "key": "overlays",
-        "title": "オーバーレイ",
-        "desc": "配信画面（OBS）に重ねる表示の一覧と、その URL です。",
-        "order": 900
+        "title": "ブラウザソース",
+        "desc": "OBSのブラウザソースに貼る表示URLを管理します。",
+        "order": 30,
+        "in": "view",
+        "min": "standard"
       }
     }
   ],
   "subscribes": [
     "session.*",
+    "stream.metadata.changed",
     "engine.target.changed",
     "modes.changed"
   ],

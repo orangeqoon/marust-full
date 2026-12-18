@@ -31,7 +31,7 @@ async function test(name, fn) {
     const m = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'plugins', 'uplink-estimate', 'manifest.json'), 'utf8'));
     ['category', 'for', 'tags', 'owns'].forEach((k) => delete m[k]); (m.panels || []).forEach((panel) => { ['aliases', 'dock', 'dockOrder', 'menu'].forEach((k) => delete panel[k]); }); // 名乗り（計画 X）は、この「決め」の対象に入れない（x0 と manifest-claims の試験が見る）
     assert.deepStrictEqual(m, {
-      id: 'uplink-estimate', name: '回線の余裕', version: '1.0.0', manifestVersion: 2, runtime: 'inproc', main: 'index.js', kind: 'ui',
+      id: 'uplink-estimate', name: '回線の余裕', version: '1.0.5', manifestVersion: 2, runtime: 'inproc', main: 'index.js', kind: 'ui',
       feature: { label: '回線の余裕', hint: '使う配信先のビットレートを足して、上りの速さと比べます（外へは通信しません）', level: 'standard', activation: 'live', group: 'uplink', order: 79, openPanel: 'plugin:uplink-estimate:main' },
       provides: ['ui.panel@1'], panels: [{ name: 'main', title: '回線の余裕', file: 'ui/panel.html' }], ui: { relay: ['uplink.setSettings'] },
       defaultMode: 'legacy', audience: 'public', stability: 'stable', tier: 'standard',

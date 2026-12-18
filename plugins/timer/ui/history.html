@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <script src="panel-state.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>タイマー履歴</title>
+  <link rel="stylesheet" href="history.css">
+</head>
+<body>
+  <main>
+    <h1>タイマー履歴</h1>
+    <p id="notice" class="notice" role="status" aria-live="polite"></p>
+
+    <form id="filters" class="filters" aria-label="履歴を絞り込む">
+      <label>開始日
+        <input id="filter-from" type="date" autocomplete="off">
+      </label>
+      <label>終了日
+        <input id="filter-to" type="date" autocomplete="off">
+      </label>
+      <label class="query-field">題名・カテゴリ
+        <input id="filter-query" type="search" maxlength="200" autocomplete="off" placeholder="文字で検索">
+      </label>
+      <label>状態
+        <select id="filter-status">
+          <option value="">すべて</option>
+          <option value="running">計測中</option>
+          <option value="completed">完了</option>
+          <option value="interrupted">中断</option>
+          <option value="local">ローカル</option>
+          <option value="disabled">連携なし</option>
+          <option value="shadow">試験中</option>
+          <option value="pending">送信待ち</option>
+          <option value="sent">送信済み</option>
+          <option value="needs-login">要ログイン</option>
+          <option value="error">失敗</option>
+        </select>
+      </label>
+      <button id="filter-submit" type="submit">絞り込む</button>
+    </form>
+
+    <p class="timezone-line">表示時刻: <span id="timezone">-</span></p>
+
+    <section class="summary" aria-labelledby="summary-title">
+      <h2 id="summary-title">日別合計</h2>
+      <p id="summary-total" class="summary-total">合計 00:00:00</p>
+      <ul id="summary-days" class="summary-days"></ul>
+    </section>
+
+    <section class="history-list" aria-labelledby="list-title">
+      <div class="section-heading">
+        <h2 id="list-title">記録</h2>
+        <button id="csv" type="button">CSVを保存</button>
+      </div>
+      <p id="list-status" class="substatus" role="status" aria-live="polite"></p>
+      <div class="table-wrap">
+        <table>
+          <caption class="visually-hidden">タイマーの記録一覧</caption>
+          <thead>
+            <tr>
+              <th scope="col">開始</th>
+              <th scope="col">題名</th>
+              <th scope="col">カテゴリ</th>
+              <th scope="col">終了</th>
+              <th scope="col">実測</th>
+              <th scope="col">記録状態</th>
+              <th scope="col">連携状態</th>
+              <th scope="col">操作</th>
+            </tr>
+          </thead>
+          <tbody id="history-rows"></tbody>
+        </table>
+      </div>
+      <p id="empty" class="empty">履歴はありません。</p>
+      <nav class="pager" aria-label="履歴のページ">
+        <button id="prev" type="button">前へ</button>
+        <span id="page-label">1 / 1</span>
+        <button id="next" type="button">次へ</button>
+      </nav>
+    </section>
+
+    <section class="archives" aria-labelledby="archives-title">
+      <div class="section-heading">
+        <h2 id="archives-title">保管済み</h2>
+        <button id="archives-refresh" type="button">一覧を更新</button>
+      </div>
+      <p id="archives-status" class="substatus" role="status" aria-live="polite"></p>
+      <ul id="archives-list" class="archives-list"></ul>
+      <p id="archives-empty" class="empty">保管済みの記録はありません。</p>
+      <nav class="pager" aria-label="保管記録のページ">
+        <button id="archives-prev" type="button">前へ</button>
+        <span id="archives-page-label">1 / 1</span>
+        <button id="archives-next" type="button">次へ</button>
+      </nav>
+    </section>
+
+    <section class="settings" aria-labelledby="settings-title">
+      <h2 id="settings-title">保存設定</h2>
+      <form id="history-settings" class="settings-form">
+        <label>保存件数
+          <input id="max-rows" type="number" min="1" max="5000" step="1" value="5000">
+        </label>
+        <label>保存日数
+          <input id="retention-days" type="number" min="1" max="90" step="1" value="90">
+        </label>
+        <button id="history-settings-save" type="submit" data-write>保存</button>
+      </form>
+    </section>
+
+    <section id="calendar-settings-section" class="settings calendar-settings" aria-labelledby="calendar-title" hidden>
+      <h2 id="calendar-title">カレンダー設定</h2>
+      <p id="calendar-status" class="substatus" role="status" aria-live="polite"></p>
+      <form id="calendar-settings" class="settings-form">
+        <label>記録先
+          <input id="calendar-id" type="text" maxlength="200" autocomplete="off">
+        </label>
+        <label>まとめる間隔（分）
+          <input id="merge-gap" type="number" min="0" max="1440" step="1" value="10">
+        </label>
+        <label>短い記録（秒）
+          <input id="min-event-seconds" type="number" min="0" max="86400" step="1" value="60">
+        </label>
+        <button id="calendar-settings-save" type="submit" data-write>保存</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="theme-apply.js"></script>
+  <script src="history.js"></script>
+</body>
+</html>

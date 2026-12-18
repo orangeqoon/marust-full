@@ -1,0 +1,40 @@
+{
+  "id": "thumbnail",
+  "name": "サムネイル変更",
+  "category": "tool",
+  "for": ["youtube", "niconico", "fc2", "twitcasting", "vk"],
+  "tags": ["サムネイル", "画像", "YouTube", "ニコ生", "FC2", "ツイキャス", "VK"],
+  "version": "0.1.7",
+  "tier": "advanced",
+  "manifestVersion": 2,
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "ui",
+  "feature": {
+    "label": "サムネイル変更",
+    "hint": "画像ファイルから YouTube またはニコ生の配信サムネイルを変更します",
+    "level": "advanced",
+    "activation": "guide",
+    "group": "thumbnail",
+    "order": 35,
+    "openPanel": "plugin:thumbnail:main",
+    "tip": "画像から YouTube のサムネイルを変更できます。使いますか？"
+  },
+  "provides": ["ui.panel@1"],
+  "panels": [{
+    "name": "main",
+    "title": "サムネイル",
+    "file": "ui/panel.html",
+    "dock": ["advanced"],
+    "dockOrder": 35,
+    "menu": {"key": "thumbnail", "title": "サムネイル", "desc": "YouTube またはニコ生の配信サムネイルを画像から変更します。", "in": "tools", "order": 35}
+  }],
+  "ui": {},
+  "defaultMode": "legacy",
+  "audience": "public",
+  "stability": "experimental",
+  "secrets": ["youtube.oauth", "cookies.niconico-main", "cookies.fc2-main", "fc2.config", "capture.fc2-main.page", "capture.fc2-main.fc2-http", "cookies.twitcasting-main", "twitcasting.config", "capture.twitcasting-main.page", "cookies.vk-main", "vk.config"],
+  "api": {"namespaces": ["thumbnail"]},
+  "coreApi": 2,
+  "needs": ["api.register", "secrets", "storage"]
+}

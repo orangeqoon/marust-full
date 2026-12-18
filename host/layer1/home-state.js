@@ -40,9 +40,22 @@ function createHomeState(deps) {
     alert = { site: token(payload && payload.site) || 'unknown', job: job, kind: kind, code: token(payload && payload.code) || kind, at: iso() };
   }
 
+  function onAuthResolved(payload) {
+    if (!alert || alert.kind !== 'login-expired') return;
+    const site = token(payload && payload.site);
+    if (!site) return;
+    if (site === alert.site || (site === 'google' && alert.site === 'youtube')) {
+      alert = null;
+    }
+  }
+
   if (d.bus && typeof d.bus.subscribe === 'function') {
     unsubs.push(d.bus.subscribe('slot.acquired', function (_name, payload) { onSlotAcquired(payload); }));
     unsubs.push(d.bus.subscribe('site.trouble', function (_name, payload) { onSlotAlert(payload); }));
+    unsubs.push(d.bus.subscribe('auth.updated', function (_name, payload) { onAuthResolved(payload); }));
+    unsubs.push(d.bus.subscribe('auth.reauthCompleted', function (_name, payload) {
+      if (payload && payload.state === 'succeeded') onAuthResolved(payload);
+    }));
   }
 
   return {

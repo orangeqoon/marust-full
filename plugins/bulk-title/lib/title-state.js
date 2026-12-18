@@ -10,11 +10,23 @@ const fs = require('fs');
 const path = require('path');
 
 const MAX_FILE_BYTES = 256 * 1024;
-const REAL_SITES = ['youtube', 'twitch', 'kick', 'twitcasting', 'niconico', 'fc2', 'soop', 'kukulu', 'picarto', 'rumble'];
+const REAL_SITES = ['youtube', 'twitch', 'kick', 'twitcasting', 'niconico', 'fc2', 'soop', 'kukulu', 'picarto', 'rumble', 'vk'];
 
 function cleanField(value, maxLen) {
   if (typeof value !== 'string') return '';
   return value.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, maxLen);
+}
+
+function cleanSiteTitles(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const key of Object.keys(raw)) {
+    const site = normalizeSiteId(key);
+    if (!site) continue;
+    const val = cleanField(raw[key], 200).trim();
+    if (val) out[site] = val;
+  }
+  return out;
 }
 
 function normalizeSiteId(id) {
@@ -62,7 +74,7 @@ function summarizeSiteRows(siteRows) {
     const r = siteRows[i];
     if (r.mode === 'legacy' || r.message === 'legacy-mode') continue;
     counts.total += 1;
-    if (r.result === 'ok') counts.ok += 1;
+    if (r.result === 'ok' && r.mode !== 'shadow' && r.message !== 'dry-run') counts.ok += 1;
     else if (r.result === 'error') counts.error += 1;
     else if (r.message === 'not-configured' || r.message === 'not-configured-timeout') counts.notConfigured += 1;
     else counts.skipped += 1;
@@ -98,6 +110,7 @@ function createTitleState(options) {
     lastTitle: cleanField(saved.lastTitle, 200),
     lastCategory: cleanField(saved.lastCategory, 100),
     siteResults: Array.isArray(saved.siteResults) ? filterSiteRows(saved.siteResults) : [],
+    siteTitles: cleanSiteTitles(saved.siteTitles),
     counts: saved.counts && typeof saved.counts === 'object' ? saved.counts : { ok: 0, error: 0, notConfigured: 0, skipped: 0, total: 0 }
   };
 
@@ -115,6 +128,7 @@ function createTitleState(options) {
         lastTitle: mem.lastTitle,
         lastCategory: mem.lastCategory,
         siteResults: mem.siteResults,
+        siteTitles: mem.siteTitles,
         counts: mem.counts
       };
       fs.writeFileSync(tmp, JSON.stringify(body) + '\n', 'utf8');
@@ -133,8 +147,21 @@ function createTitleState(options) {
       lastTitle: mem.lastTitle,
       lastCategory: mem.lastCategory,
       siteResults: mem.siteResults.slice(),
+      siteTitles: Object.assign({}, mem.siteTitles),
       counts: Object.assign({}, mem.counts)
     };
+  }
+
+  function publishMetadataChanged(source) {
+    if (!bus || typeof bus.publish !== 'function') return;
+    try {
+      bus.publish('stream.metadata.changed', {
+        title: mem.title,
+        category: mem.category,
+        phase: mem.phase,
+        source: source || 'draft'
+      });
+    } catch (_) { /* ignore */ }
   }
 
   function setDraft(params) {
@@ -149,38 +176,50 @@ function createTitleState(options) {
     }
     if (changed) {
       persist();
-      if (bus && typeof bus.publish === 'function') {
-        try {
-          bus.publish('stream.metadata.changed', {
-            title: mem.title,
-            category: mem.category,
-            phase: mem.phase,
-            source: (params && typeof params.source === 'string' ? params.source : 'draft')
-          });
-        } catch (_) { /* ignore */ }
-      }
+      publishMetadataChanged(params && typeof params.source === 'string' ? params.source : 'draft');
     }
     return snapshot();
   }
 
   function markSending(intent) {
-    if (intent && typeof intent.title === 'string') mem.title = cleanField(intent.title, 200);
-    if (intent && typeof intent.category === 'string') mem.category = cleanField(intent.category, 100);
+    const explicitFull = !!(intent && intent.source === 'hub-ui');
+    if (intent && typeof intent.title === 'string') {
+      const nextT = cleanField(intent.title, 200);
+      if (nextT || explicitFull) mem.title = nextT;
+    }
+    if (intent && typeof intent.category === 'string') {
+      const nextC = cleanField(intent.category, 100);
+      if (nextC || explicitFull) mem.category = nextC;
+    }
     mem.phase = 'sending';
     mem.lastSource = intent && typeof intent.source === 'string' ? intent.source : 'manual';
   }
 
-  function recordFanout(intent, rows) {
-    if (intent && typeof intent.title === 'string') mem.title = cleanField(intent.title, 200);
-    if (intent && typeof intent.category === 'string') mem.category = cleanField(intent.category, 100);
+  function recordFanout(intent, rows, siteTitles) {
+    let metaChanged = false;
+    const explicitFull = !!(intent && intent.source === 'hub-ui');
+    if (intent && typeof intent.title === 'string') {
+      const nextT = cleanField(intent.title, 200);
+      if ((nextT || explicitFull) && nextT !== mem.title) { mem.title = nextT; metaChanged = true; }
+    }
+    if (intent && typeof intent.category === 'string') {
+      const nextC = cleanField(intent.category, 100);
+      if ((nextC || explicitFull) && nextC !== mem.category) { mem.category = nextC; metaChanged = true; }
+    }
     mem.lastTitle = mem.title;
     mem.lastCategory = mem.category;
     mem.lastAt = new Date().toISOString();
     mem.lastSource = intent && typeof intent.source === 'string' ? intent.source : 'manual';
     mem.siteResults = filterSiteRows(rows);
+    if (siteTitles && typeof siteTitles === 'object') {
+      mem.siteTitles = cleanSiteTitles(siteTitles);
+    }
     mem.counts = summarizeSiteRows(mem.siteResults);
     mem.phase = mem.counts.error > 0 ? 'error' : (mem.counts.ok > 0 ? 'done' : 'idle');
     persist();
+    if (metaChanged || (intent && (typeof intent.title === 'string' || typeof intent.category === 'string'))) {
+      publishMetadataChanged(mem.lastSource);
+    }
     return snapshot();
   }
 

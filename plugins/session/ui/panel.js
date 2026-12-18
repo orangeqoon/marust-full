@@ -2,6 +2,7 @@
 
 // 配信の経過時間（K3 で本体の ui/panels/session.js から移した）。読むだけ。
 var summaryEl = document.getElementById('session-summary');
+var panelActive = true;
 
 function pad(n) { return String(n).padStart(2, '0'); }
 function formatTimer(ms) {
@@ -21,4 +22,10 @@ function refresh() {
 }
 
 refresh();
-setInterval(refresh, 1000);
+window.addEventListener('message', function (event) {
+  var msg = event && event.data;
+  if (!msg || msg.type !== 'marust:panel-activity') return;
+  panelActive = msg.active !== false;
+  if (panelActive) refresh();
+});
+setInterval(function () { if (panelActive) refresh(); }, 1000);

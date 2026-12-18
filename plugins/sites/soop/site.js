@@ -8,10 +8,15 @@
  */
 
 const qs = require('querystring');
+const { createRecovery } = require('./recovery');
 
 const COOKIE = 'cookies.soop-main';
 const CAPTURE = 'capture.soop-main.soop-save';
 const DEFAULT_URL = 'https://api-broadcast.sooplive.com/broad/setting';
+const SETTINGS_URL = 'https://api-broadcast.sooplive.com/broad/pc/external-device/settings';
+const DASHBOARD_URL = 'https://dashboard.sooplive.com/';
+const LOGIN_OPEN_COOLDOWN_MS = 10 * 60 * 1000;
+const AUTH_OPEN_ERRORS = new Set(['not-configured', 'unauthorized', 'login-expired', 'redirect', 'bad-response']);
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const MAX_SECRET = 262144;
 
@@ -37,6 +42,52 @@ function createSiteSoop(deps) {
   let lastAt = '';
   let seenTitle = '';
   let seenCategory = '';
+  let statusNeeds = null, statusNeedsAt = 0;
+  let loginOpenAt = 0;
+  let loginOpenForOutage = false;
+
+  function resetLoginOpen() {
+    loginOpenAt = 0;
+    loginOpenForOutage = false;
+  }
+
+  function nowMs() {
+    try {
+      const value = nowFn();
+      const ms = value instanceof Date ? value.getTime() : Number(value);
+      if (Number.isFinite(ms)) return ms;
+    } catch (_) {}
+    return Date.now();
+  }
+
+  function maybeOpenDashboard(code) {
+    if (!AUTH_OPEN_ERRORS.has(code)) return false;
+    if (modeOf() !== 'live') return false;
+    let ext = null;
+    try { ext = ctx && ctx.external; } catch (_) { ext = null; }
+    if (!ext || typeof ext.open !== 'function') return false;
+    const t = nowMs();
+    if (loginOpenForOutage && loginOpenAt > 0 && t - loginOpenAt < LOGIN_OPEN_COOLDOWN_MS) {
+      return false;
+    }
+    loginOpenForOutage = true;
+    loginOpenAt = t;
+    say('info', 'open-dashboard');
+    try {
+      Promise.resolve(ext.open(DASHBOARD_URL)).catch(() => {});
+    } catch (_) {}
+    return true;
+  }
+  const recovery = createRecovery({
+    isLive: () => modeOf() === 'live', ready: loginNeeds,
+    latest: async () => {
+      if (!ctx || !ctx.api || !ctx.api.call) return null;
+      const result = await ctx.api.call('favorites.get', {});
+      return result && result.state;
+    },
+    send: input => performMetadata(input, {}),
+    setTimeout: options.setTimeout, clearTimeout: options.clearTimeout
+  });
 
   function nowIso() {
     try {
@@ -155,6 +206,59 @@ function createSiteSoop(deps) {
       || host === 'sooplive.co.kr' || host.endsWith('.sooplive.co.kr');
   }
 
+  // 配信情報取得APIをタイトル保存先として誤採用しない。2xxだけ返すAPIを
+  // 保存成功と誤表示しないため、キャプチャのパスも保存APIに限定する。
+  function isSaveEndpoint(value) {
+    try {
+      const parsed = new URL(value);
+      return /^\/broad\/setting\/?$/i.test(parsed.pathname || '');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function captureDisabled(raw) {
+    const data = parseJson(raw);
+    return !!(data && typeof data === 'object' && !Array.isArray(data) && data.enabled === false);
+  }
+
+  function templateFromSettings(text) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (err) {
+      return null;
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    const info = data.broad_info;
+    if (!info || typeof info !== 'object' || Array.isArray(info)) return null;
+    const category = info.category != null ? String(info.category) : (info.category_no != null ? String(info.category_no) : '');
+    const isWait = info.is_wait === 'Y' ? 'Y' : 'N';
+    const hasPwd = data.is_password != null ? String(data.is_password) : (info.broad_pwd ? '1' : '0');
+    const endingMsg = info.broad_ending_msg != null
+      ? String(info.broad_ending_msg)
+      : (info.ending_msg != null ? String(info.ending_msg) : '');
+    return {
+      url: DEFAULT_URL,
+      body: {
+        title: info.title != null ? String(info.title) : '',
+        category_no: category,
+        hashtags: info.hashtags != null ? String(info.hashtags) : '',
+        broad_grade: 19 === Number(info.broad_grade) ? '19' : '0',
+        broad_hidden: 1 === Number(info.broad_hidden) ? '1' : '0',
+        broad_tune_out: 1 === Number(info.broad_tune_out) ? '1' : '0',
+        paid_promotion: 1 === Number(info.paid_promotion) ? '1' : '0',
+        strm_lang_type: info.strm_lang_type ? String(info.strm_lang_type) : 'ko_KR',
+        broad_pwd_chk: hasPwd,
+        access_code: info.broad_pwd != null ? String(info.broad_pwd) : '',
+        is_wait: isWait,
+        waiting_time: isWait === 'Y' ? String(Number(info.waiting_time) || 10) : '',
+        water_mark: String(Number(info.water_mark) || 1),
+        ending_msg: endingMsg
+      }
+    };
+  }
+
   function parseCapture(raw) {
     const data = parseJson(raw);
     if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
@@ -162,6 +266,7 @@ function createSiteSoop(deps) {
     const body = formObject(data.raw_body) || formObject(data.body);
     if (!body) return null;
     const url = typeof data.url === 'string' && data.url.trim() ? data.url.trim() : DEFAULT_URL;
+    if (!isSaveEndpoint(url)) return null;
     return { url: url, body: body };
   }
 
@@ -197,7 +302,9 @@ function createSiteSoop(deps) {
       return { error: 'network' };
     }
     const host = String(parsed.hostname || '').toLowerCase().replace(/\.+$/, '');
-    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !soopHost(host)) {
+    const pathname = parsed.pathname || '';
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !soopHost(host)
+      || (!/^\/broad\/setting\/?$/i.test(pathname) && !/^\/broad\/pc\/external-device\/settings\/?$/i.test(pathname))) {
       return { error: 'network' };
     }
     const options = Object.assign({ redirect: 'manual', cache: 'no-store' }, init || {});
@@ -222,7 +329,7 @@ function createSiteSoop(deps) {
     try {
       if (res && typeof res.text === 'function') text = await res.text();
     } catch (err) {
-      text = '';
+      return { error: 'network', status: status };
     }
     if (typeof text !== 'string' || text.length > 1048576) return { error: 'network', status: status };
     return { status: status, text: text };
@@ -232,17 +339,47 @@ function createSiteSoop(deps) {
     if (status < 200 || status >= 300) return false;
     try {
       const parsed = JSON.parse(text);
-      if (parsed && (parsed.result === 0 || parsed.result === false || parsed.result_code === 0 || parsed.success === false)) {
+      if (parsed && (
+        (typeof parsed.result === 'number' && parsed.result <= 0)
+        || parsed.result === false
+        || (typeof parsed.result_code === 'number' && parsed.result_code <= 0)
+        || parsed.success === false
+      )) {
         return false;
       }
     } catch (err) { /* JSON でなければ 2xx を成功とみなす */ }
     return true;
   }
 
+  async function fetchSettingsTemplate(header) {
+    const res = await call(SETTINGS_URL, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json, text/plain, */*',
+        Origin: 'https://dashboard.sooplive.com',
+        Referer: 'https://dashboard.sooplive.com/',
+        'User-Agent': UA,
+        Cookie: header
+      }
+    });
+    if (res.error) {
+      return {
+        error: res.error === 'redirect' || res.error === 'unauthorized' ? res.error : 'network',
+        status: res.status || 0
+      };
+    }
+    if (res.status < 200 || res.status >= 300) {
+      return { error: 'http', status: res.status };
+    }
+    const template = templateFromSettings(res.text);
+    if (!template) return { error: 'bad-response', status: res.status };
+    return { status: res.status, template: template };
+  }
+
   // 足りない物を種類だけで答える（値は返さない）。isConfigured はこれの ready と同じ答え
   async function loginNeeds() {
     if (!cookieHeader(await readSecret(COOKIE))) return { ready: false, need: 'cookies', how: 'extension' };
-    if (!parseCapture(await readSecret(CAPTURE))) return { ready: false, need: 'config', how: 'extension' };
+    if (captureDisabled(await readSecret(CAPTURE))) return { ready: false, need: 'config', how: 'extension' };
     return { ready: true, need: null, how: 'extension' };
   }
 
@@ -253,14 +390,34 @@ function createSiteSoop(deps) {
   async function updateMetadata(input, meta) {
     const stop = held(meta);
     if (stop) return stop;
+    if (!input || !input.title) return fail('needs-title');
+    const res = await recovery.run(input);
+    if (res && res.ok) resetLoginOpen();
+    else if (res && res.ok === false) maybeOpenDashboard(res.error);
+    return res;
+  }
+
+  async function performMetadata(input, meta) {
+    const stop = held(meta);
+    if (stop) return stop;
     const title = input && input.title != null ? String(input.title) : '';
     if (!title) return fail('needs-title');
     const header = cookieHeader(await readSecret(COOKIE));
-    const template = parseCapture(await readSecret(CAPTURE));
-    if (!header || !template) {
+    const rawCapture = await readSecret(CAPTURE);
+    if (!header || captureDisabled(rawCapture)) {
       note(false);
       say('warn', 'failed not-configured');
       return fail('not-configured');
+    }
+    let template = parseCapture(rawCapture);
+    if (!template) {
+      const fetched = await fetchSettingsTemplate(header);
+      if (fetched.error) {
+        note(false);
+        say('warn', 'failed ' + fetched.error);
+        return fail(fetched.error);
+      }
+      template = fetched.template;
     }
     const body = Object.assign({}, template.body);
     body.title = title;
@@ -291,6 +448,7 @@ function createSiteSoop(deps) {
     }
     seenTitle = title;
     seenCategory = /^\d+$/.test(category) ? category : '';
+    resetLoginOpen();
     note(true);
     say('info', 'updated');
     return { ok: true };
@@ -308,10 +466,15 @@ function createSiteSoop(deps) {
     const previous = ctx;
     ctx = box || null;
     try {
-      const configured = await isConfigured();
+      if (params && params.refresh === true) statusNeeds = null;
+      if (!statusNeeds || Date.now() - statusNeedsAt >= 60000) { statusNeeds = await loginNeeds(); statusNeedsAt = Date.now(); }
+      const needs = statusNeeds;
+      const configured = needs.ready;
       return {
         ok: true,
         configured: configured,
+        need: needs.need,
+        recovery: recovery.status(),
         lastResult: lastResult,
         lastAt: lastAt,
         mode: modeOf()
@@ -323,15 +486,61 @@ function createSiteSoop(deps) {
     }
   }
 
+  // 金庫の Cookie だけで settings API の疎通を確認する（題名・秘密・本文は返さない）
+  async function checkAuth(params, passed) {
+    const box = passed || ctx;
+    const previous = ctx;
+    ctx = box || null;
+    try {
+      const header = cookieHeader(await readSecret(COOKIE));
+      const rawCapture = await readSecret(CAPTURE);
+      const hasCapture = !!parseCapture(rawCapture);
+      if (!header) {
+        return { ok: true, configured: false, auth: 'missing', status: 0, hasCapture: hasCapture, hasSettingsTemplate: false };
+      }
+      if (captureDisabled(rawCapture)) {
+        return { ok: true, configured: false, auth: 'disabled', status: 0, hasCapture: false, hasSettingsTemplate: false };
+      }
+      const fetched = await fetchSettingsTemplate(header);
+      if (fetched.error) {
+        return {
+          ok: true,
+          configured: true,
+          auth: fetched.error,
+          status: fetched.status || 0,
+          hasCapture: hasCapture,
+          hasSettingsTemplate: false
+        };
+      }
+      return {
+        ok: true,
+        configured: true,
+        auth: 'ok',
+        status: fetched.status || 200,
+        hasCapture: hasCapture,
+        hasSettingsTemplate: true
+      };
+    } catch (err) {
+      return { ok: false, error: 'unavailable' };
+    } finally {
+      ctx = previous;
+    }
+  }
+
   function load(passed) {
+    recovery.stop();
+    statusNeeds = null;
+    resetLoginOpen();
     ctx = passed || null;
   }
 
-  function start() {}
+  function start() { recovery.start(); }
 
-  function stop() {}
+  function stop() { recovery.stop(); resetLoginOpen(); }
 
   function destroy() {
+    recovery.stop();
+    resetLoginOpen();
     ctx = null;
     seenTitle = '';
     seenCategory = '';
@@ -349,11 +558,35 @@ function createSiteSoop(deps) {
     stop: stop,
     destroy: destroy,
     health: health,
+    onEvent(name, payload, meta) {
+      if (name === 'auth.updated' && payload && payload.site === 'soop') {
+        statusNeeds = null;
+        resetLoginOpen();
+        recovery.authUpdated();
+        return;
+      }
+      if (name === 'plugin.dataChanged' && meta && meta.source === 'bulk-title'
+        && payload && payload.topic === 'site.notConfigured' && payload.site === 'soop') {
+        maybeOpenDashboard('not-configured');
+      }
+    },
     isConfigured: isConfigured,
     loginNeeds: loginNeeds,
     updateMetadata: updateMetadata,
     getStatus: getStatus,
-    actions: { getStatus: panelStatus }
+    actions: {
+      getStatus: panelStatus,
+      checkAuth: checkAuth,
+      reconnect() {
+        if (modeOf() !== 'live') return fail('legacy');
+        statusNeeds = null; recovery.start(); recovery.authUpdated(true);
+        return { ok: true, state: 'reconnecting' };
+      },
+      openDashboard() {
+        if (!ctx || !ctx.external) return fail('unavailable');
+        return Promise.resolve(ctx.external.open('https://dashboard.sooplive.com/')).then(() => ({ok:true}), () => fail('open-failed'));
+      }
+    }
   };
 }
 

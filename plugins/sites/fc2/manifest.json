@@ -2,7 +2,7 @@
   "id": "fc2",
   "name": "FC2",
   "category": "destination",
-  "version": "0.1.0",
+  "version": "0.1.7",
   "tier": "standard",
   "manifestVersion": 2,
   "runtime": "inproc",
@@ -10,7 +10,8 @@
     "cookies.fc2-main",
     "fc2.config",
     "capture.fc2-main.page",
-    "capture.fc2-main.fc2-http"
+    "capture.fc2-main.fc2-http",
+    "capture.fc2-main.fc2-ws"
   ],
   "roles": {
     "site": {
@@ -20,13 +21,15 @@
         "ui.panel@1"
       ],
       "subscribes": [
-        "auth.updated"
+        "auth.updated",
+        "plugin.dataChanged"
       ],
       "secrets": [
         "cookies.fc2-main",
         "fc2.config",
         "capture.fc2-main.page",
-        "capture.fc2-main.fc2-http"
+        "capture.fc2-main.fc2-http",
+        "capture.fc2-main.fc2-ws"
       ],
       "timeouts": {
         "updateTitle": 20000,
@@ -34,7 +37,8 @@
       },
       "defaultMode": "legacy",
       "actions": {
-        "getStatus": "read"
+        "getStatus": "read",
+        "openLogin": "write"
       },
       "panels": [
         {
@@ -44,8 +48,14 @@
         }
       ],
       "needs": [
-        "secrets"
-      ]
+        "secrets",
+        "external.open"
+      ],
+      "external": {
+        "hosts": [
+          "live.fc2.com"
+        ]
+      }
     },
     "sink": {
       "name": "FC2送信",
@@ -57,15 +67,25 @@
         "cookies.fc2-main",
         "fc2.config",
         "capture.fc2-main.page",
-        "capture.fc2-main.fc2-http"
+        "capture.fc2-main.fc2-http",
+        "capture.fc2-main.fc2-ws"
       ],
       "defaultMode": "legacy",
       "actions": {
-        "getStatus": "read"
+        "getStatus": "read",
+        "diagnose": "read",
+        "setDisplayName": "write"
       },
       "needs": [
-        "secrets"
-      ]
+        "secrets",
+        "storage",
+        "api.register"
+      ],
+      "api": {
+        "namespaces": [
+          "fc2comment"
+        ]
+      }
     }
   },
   "audience": "public",

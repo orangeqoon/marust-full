@@ -43,7 +43,7 @@ const names = async (api) => (await api.call('api.describe', {}, win)).methods.m
     const m = JSON.parse(fs.readFileSync(path.join(DIR, 'manifest.json'), 'utf8'));
     ['category', 'for', 'tags', 'owns'].forEach((k) => delete m[k]); (m.panels || []).forEach((panel) => { ['aliases', 'dock', 'dockOrder', 'menu'].forEach((k) => delete panel[k]); }); // 名乗り（計画 X）は、この「決め」の対象に入れない（x0 と manifest-claims の試験が見る）
     assert.deepStrictEqual(m, {
-      id: 'backup', name: 'バックアップ', version: '1.0.0', manifestVersion: 2, runtime: 'inproc', main: 'index.js', kind: 'ui',
+      id: 'backup', name: 'バックアップ', version: '1.0.5', manifestVersion: 2, runtime: 'inproc', main: 'index.js', kind: 'ui',
       feature: { label: 'バックアップ', hint: '設定（レイアウト・モード・ホットキー・配信先・プラグインの設定）をファイルに書き出し、あとで選んで戻せます（秘密は入りません）', level: 'advanced', activation: 'live', group: 'backup', order: 95, openPanel: 'plugin:backup:main' },
       provides: ['ui.panel@1'], panels: [{ name: 'main', title: 'バックアップ', file: 'ui/panel.html' }], ui: { relay: ['settings.exportToFile', 'settings.import'] },
       defaultMode: 'legacy', audience: 'public', stability: 'stable', tier: 'basic', coreApi: 2

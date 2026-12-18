@@ -8,7 +8,7 @@
 const { ID_RE, ACTION_RE } = require('./plugin-surface');
 
 // 本体の名前空間（プラグインは使えない）。V6 の終わりまでは「移す予定」の名前空間もここには入れない
-const CORE_NAMESPACES = Object.freeze(['hub', 'broadcast', 'devmode', 'obs', 'engine', 'layout', 'clients', 'destination', 'approval', 'api', 'secrets', 'vault', 'modes', 'features', 'plugins', 'plugin', 'ui', 'app', 'home', 'migration', 'settings']);
+const CORE_NAMESPACES = Object.freeze(['hub', 'broadcast', 'devmode', 'obs', 'engine', 'layout', 'clients', 'destination', 'approval', 'api', 'secrets', 'vault', 'modes', 'features', 'plugins', 'plugin', 'ui', 'app', 'home', 'migration', 'settings', 'thumbnailMode']);
 const PLUGIN_NS_RE = /^[a-z][a-zA-Z0-9]{0,31}$/;
 const PLUGIN_METHOD_OPTS = ['access', 'params', 'description', 'windowOnly'];
 const PLUGIN_RULE_KEYS = ['type', 'required', 'min', 'max', 'integer', 'enum', 'item', 'error', 'typeError', 'rangeError', 'lengthError', 'emptyError', 'trimEmpty'];

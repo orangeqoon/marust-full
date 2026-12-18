@@ -13,7 +13,8 @@ const specs = {
     windowOnly: true,
     description: '設定と金庫の秘密を、合言葉で暗号化した 1 ファイルに書き出す。値は返さない。ウィンドウだけ',
     params: {
-      passphrase: { type: 'string', required: true, max: 200, error: 'bad-passphrase', typeError: 'bad-passphrase' }
+      passphrase: { type: 'string', required: true, max: 200, error: 'bad-passphrase', typeError: 'bad-passphrase' },
+      includeBundle: { type: 'boolean', required: false }
     }
   },
   'migration.import': {
@@ -31,7 +32,7 @@ function runs(S) {
   const { migrationTool } = S;
   return {
     'migration.export': function (params) {
-      return migrationTool().exportBundle({ passphrase: params.passphrase });
+      return migrationTool().exportBundle({ passphrase: params.passphrase, includeBundle: params.includeBundle === true });
     },
     'migration.import': function (params) {
       return migrationTool().importBundle({ passphrase: params.passphrase, bundle: params.bundle });

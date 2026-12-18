@@ -17,7 +17,18 @@ const CONNECT_TIMEOUT_MS = 15000;
 const SYNC_TIMEOUT_MS = 30000;
 const DISCONNECT_TIMEOUT_MS = 5000;
 
-const READ_REQUESTS = new Set(['GetStreamStatus', 'GetVersion']);
+const READ_REQUESTS = new Set(['GetStreamStatus', 'GetVersion', 'GetCurrentProgramScene', 'GetSceneList']);
+const HIGH_VOLUME_OBS_EVENTS = new Set([
+  'InputVolumeMeters',
+  'InputActiveStateChanged',
+  'InputShowStateChanged',
+  'SceneItemTransformChanged'
+]);
+const OBS_EVENT_NAME_RE = /^[A-Z][A-Za-z0-9]{1,63}$/;
+
+function isAllowedObsEvent(eventName) {
+  return typeof eventName === 'string' && OBS_EVENT_NAME_RE.test(eventName) && !HIGH_VOLUME_OBS_EVENTS.has(eventName);
+}
 const READ_VENDOR = new Set([
   'list_capabilities',
   'get_api_version',
@@ -111,6 +122,15 @@ function notConnected() {
   return err;
 }
 
+function normalizedServer(value) {
+  try {
+    const url = new URL(value);
+    if ((url.protocol === 'rtmp:' && url.port === '1935') || (url.protocol === 'rtmps:' && url.port === '443')) url.port = '';
+    url.pathname = url.pathname.replace(/\/+$/, '') || '/';
+    return url.toString();
+  } catch (_) { return value; }
+}
+
 function createObsConnection(options) {
   const opts = options || {};
   const orchestrator = opts.orchestrator;
@@ -129,6 +149,44 @@ function createObsConnection(options) {
   let timer = null;
   const status = { connected: false, detail: '未接続' };
   const vendorHandlers = [];
+  const obsEventHandlers = new Map();
+  let serviceRevision = 0;
+  let serviceProfile = null;
+
+  function cloneObsPayload(eventName, data) {
+    if (eventName === 'ConnectionError') {
+      const code = data && data.code != null ? String(data.code).replace(/[^\w.-]/g, '').slice(0, 40) : '';
+      return { code: code };
+    }
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      return Object.assign({}, data);
+    }
+    return data === undefined ? {} : data;
+  }
+
+  function dispatchObsEvent(eventName, data) {
+    const bucket = obsEventHandlers.get(eventName);
+    if (!bucket || bucket.size === 0) return;
+    for (const handler of Array.from(bucket)) {
+      try {
+        const out = handler(cloneObsPayload(eventName, data));
+        if (out && typeof out.then === 'function') {
+          out.catch(() => logger('warn', 'OBS イベント処理に失敗しました(' + eventName + ')'));
+        }
+      } catch (_) {
+        logger('warn', 'OBS イベント処理に失敗しました(' + eventName + ')');
+      }
+    }
+  }
+
+  function ensureObsEventBound(obs, eventName) {
+    if (!obs || typeof obs.on !== 'function') return;
+    if (eventName === 'Connected' || eventName === 'Disconnected') return;
+    if (!obs.__marustEventSet) obs.__marustEventSet = new Set();
+    if (obs.__marustEventSet.has(eventName)) return;
+    obs.__marustEventSet.add(eventName);
+    obs.on(eventName, (data) => dispatchObsEvent(eventName, data));
+  }
 
   function warn(detail) {
     status.detail = detail;
@@ -140,6 +198,7 @@ function createObsConnection(options) {
     const vendorName = data && (data.vendorName || data.vendor_name);
     const eventType = data && (data.eventType || data.event_type);
     if (vendorName !== VENDOR_NAME) return;
+    if (/config|settings|target_added|target_removed|target_created|target_deleted/.test(String(eventType || ''))) serviceRevision += 1;
     if (eventType !== 'target_state_changed' && eventType !== 'emergency_stop') return;
     const eventData = data && (data.eventData || data.event_data) ? (data.eventData || data.event_data) : {};
     // target_state_changed は従来どおり中身だけ。emergency_stop は種類が分かる形で渡す。
@@ -170,11 +229,19 @@ function createObsConnection(options) {
         .catch(() => warn('OBS イベントを配れませんでした'));
     });
     obs.on('VendorEvent', (data) => emitVendor(data));
+    obs.on('CurrentProfileChanged', () => { serviceRevision += 1; });
+    obs.on('StreamServiceSettingsChanged', () => { serviceRevision += 1; });
     obs.on('ConnectionClosed', () => {
+      const wasConnected = connected;
+      serviceRevision += 1;
       connected = false;
       warn('OBS 切断。30秒後に再接続します');
+      if (wasConnected) dispatchObsEvent('Disconnected', { connected: false });
       schedule();
     });
+    for (const eventName of obsEventHandlers.keys()) {
+      ensureObsEventBound(obs, eventName);
+    }
   }
 
   function schedule() {
@@ -226,8 +293,10 @@ function createObsConnection(options) {
     inflight = null;
     if (timer) clearTimer(timer);
     timer = null;
+    const wasConnected = connected;
     connected = false;
     status.connected = false;
+    if (wasConnected) dispatchObsEvent('Disconnected', { connected: false });
     if (client && typeof client.disconnect === 'function') {
       try { await withTimeout(client.disconnect(), DISCONNECT_TIMEOUT_MS, 'DISCONNECT_TIMEOUT'); } catch (_) { /* 切れていてもよい */ }
       if (timer) clearTimer(timer);
@@ -268,6 +337,7 @@ function createObsConnection(options) {
       connected = true;
       status.connected = true;
       status.detail = '接続中';
+      dispatchObsEvent('Connected', { connected: true });
       if (typeof opts.onConnected === 'function') {
         try { await withTimeout(opts.onConnected(), syncTimeoutMs, 'SYNC_TIMEOUT'); }
         catch (_) { logger('warn', 'OBS 接続後の同期に失敗しました'); /* 接続は生きている。状態は変えず、同期は poll がやり直す */ }
@@ -289,6 +359,51 @@ function createObsConnection(options) {
   function rawCall(requestName, requestData) {
     if (!client || typeof client.call !== 'function' || !connected) return Promise.reject(notConnected());
     return client.call(requestName, requestData);
+  }
+
+  // Internal only: compare credentials in this stack; never retain or return them.
+  async function verifyService(input) {
+    const data = input || {};
+    const expected = data.expected;
+    const gen = generation;
+    const unknown = () => { serviceRevision += 1; return { match: 'unknown', revision: generation + ':' + serviceRevision }; };
+    if (!expected || typeof expected.server !== 'string' || !expected.server || typeof expected.key !== 'string' || !expected.key || typeof data.targetId !== 'string' || !data.targetId) return unknown();
+    try {
+      const profile = await withTimeout(rawCall('GetProfileList'), syncTimeoutMs, 'VERIFY_TIMEOUT');
+      if (!profile || typeof profile.currentProfileName !== 'string' || !profile.currentProfileName) return unknown();
+      if (serviceProfile !== profile.currentProfileName) { serviceProfile = profile.currentProfileName; serviceRevision += 1; }
+      const revision = serviceRevision;
+      let settings;
+      if (data.targetId === 'main') {
+        const main = await withTimeout(rawCall('GetStreamServiceSettings'), syncTimeoutMs, 'VERIFY_TIMEOUT');
+        settings = main && main.streamServiceSettings;
+        // Cached engine rows default absent sync_stop to false. Only raw explicit
+        // false is proof that stopping main cannot stop another active output.
+        const raw = await withTimeout(rawCall('CallVendorRequest', { vendorName: VENDOR_NAME, requestType: 'list_targets', requestData: {} }), syncTimeoutMs, 'VERIFY_TIMEOUT');
+        const body = raw && raw.responseData ? raw.responseData : raw;
+        if (!body || !Array.isArray(body.targets)) return unknown();
+        if (body.targets.some(row => !row || !['idle', 'stopped', 'live', 'connecting', 'reconnecting'].includes(row.state)
+          || (['live', 'connecting', 'reconnecting'].includes(row.state) && row.sync_stop !== false)
+          || (['idle', 'stopped'].includes(row.state) && row.enabled !== false && row.sync_start !== false))) return unknown();
+      } else {
+        const raw = await withTimeout(rawCall('CallVendorRequest', { vendorName: VENDOR_NAME, requestType: 'get_target_config', requestData: { id: data.targetId, reveal_secrets: true } }), syncTimeoutMs, 'VERIFY_TIMEOUT');
+        const body = raw && raw.responseData ? raw.responseData : raw;
+        settings = body && !body.error && body.success !== false ? body.service_settings : null;
+      }
+      const after = await withTimeout(rawCall('GetProfileList'), syncTimeoutMs, 'VERIFY_TIMEOUT');
+      if (!connected || gen !== generation || revision !== serviceRevision || !after || after.currentProfileName !== profile.currentProfileName) {
+        serviceRevision += 1;
+        return unknown();
+      }
+      if (!settings || typeof settings.server !== 'string' || typeof settings.key !== 'string' || !settings.server || !settings.key || settings.key === '***redacted***') return unknown();
+      const servers = [expected.server].concat(Array.isArray(expected.servers) ? expected.servers : []).slice(0, 4).filter(value => typeof value === 'string' && value);
+      const sameServer = servers.some(value => normalizedServer(value) === normalizedServer(settings.server));
+      if (!sameServer || settings.key !== expected.key) serviceRevision += 1;
+      return { match: sameServer && settings.key === expected.key ? 'match' : 'mismatch', revision: gen + ':' + serviceRevision };
+    } catch (_) {
+      serviceRevision += 1;
+      return unknown();
+    }
   }
 
   function call(requestName, requestData) {
@@ -319,6 +434,7 @@ function createObsConnection(options) {
       requestData: requestData && typeof requestData === 'object' ? requestData : {}
     };
     if (classifyRequest('CallVendorRequest', wrapped) !== tier) return Promise.reject(forbidden());
+    if (tier !== 'read' && !['start_target', 'stop_target', 'stop_all_targets'].includes(wrapped.requestType)) serviceRevision += 1;
     return rawCall('CallVendorRequest', wrapped);
   }
 
@@ -335,14 +451,38 @@ function createObsConnection(options) {
     };
   }
 
+  function onEvent(eventName, handler) {
+    if (typeof handler !== 'function' || !isAllowedObsEvent(eventName)) {
+      if (typeof handler === 'function') {
+        logger('warn', 'OBS イベント購読を拒否しました(' + String(eventName || '').replace(/[^\w.-]/g, '').slice(0, 40) + ')');
+      }
+      return function unsubscribe() {};
+    }
+    let bucket = obsEventHandlers.get(eventName);
+    if (!bucket) {
+      bucket = new Set();
+      obsEventHandlers.set(eventName, bucket);
+    }
+    bucket.add(handler);
+    if (client) ensureObsEventBound(client, eventName);
+    return function unsubscribe() {
+      const current = obsEventHandlers.get(eventName);
+      if (!current) return;
+      current.delete(handler);
+      if (current.size === 0) obsEventHandlers.delete(eventName);
+    };
+  }
+
   function stop() {
     stopped = true;
     generation += 1;
     inflight = null;
     if (timer) clearTimer(timer);
     timer = null;
+    const wasConnected = connected;
     connected = false;
     status.connected = false;
+    if (wasConnected) dispatchObsEvent('Disconnected', { connected: false });
     status.detail = '停止';
     if (client && typeof client.disconnect === 'function') {
       Promise.resolve().then(() => client.disconnect()).catch(() => {});
@@ -372,8 +512,10 @@ function createObsConnection(options) {
     disconnect,
     call,
     controlStream,
+    verifyService,
     getStatus,
     onVendorEvent,
+    onEvent,
     loadObsConfig: () => loadObsConfig(core)
   };
 }
@@ -386,10 +528,12 @@ module.exports = {
   DEFAULT_CONFIG,
   classifyRequest,
   subscriptionBits,
+  isAllowedObsEvent,
   VENDOR_NAME,
   VENDOR_BIT,
   RECONNECT_MS,
   READ_REQUESTS,
+  HIGH_VOLUME_OBS_EVENTS,
   READ_VENDOR,
   WRITE_VENDOR,
   EMERGENCY_VENDOR

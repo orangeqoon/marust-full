@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>音声認識 (Chrome)</title>
+  <style>
+    body {
+      font-family: "Segoe UI", "Yu Gothic UI", "Meiryo", sans-serif;
+      background: #141821;
+      color: #e6ebf5;
+      margin: 12px;
+      font-size: 13px;
+    }
+    .card {
+      background: #1b2130;
+      border: 1px solid #2d374d;
+      border-radius: 6px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    h1 {
+      font-size: 15px;
+      margin: 0;
+    }
+    h2 {
+      font-size: 13px;
+      margin: 0 0 8px;
+      color: #a9b5cc;
+    }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 8px;
+    }
+    .badge {
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      background: #252d3f;
+      color: #b4c0d6;
+      border: 1px solid #35415a;
+    }
+    .badge.ok {
+      background: #163a28;
+      color: #6ee7a8;
+      border-color: #238636;
+    }
+    .badge.warn {
+      background: #3d2c12;
+      color: #fcd34d;
+      border-color: #b45309;
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 10px;
+    }
+    button {
+      background: #273247;
+      color: #e6ebf5;
+      border: 1px solid #3a4866;
+      border-radius: 4px;
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary {
+      background: #238636;
+      border-color: #2ea043;
+    }
+    button.danger {
+      background: #9e2a2b;
+      border-color: #c53030;
+    }
+    .banner {
+      padding: 8px 10px;
+      border-radius: 5px;
+      margin-bottom: 10px;
+      font-size: 12px;
+      background: #3d2c12;
+      border: 1px solid #b45309;
+      color: #fde68a;
+    }
+    .interim {
+      color: #93a1ba;
+      font-style: italic;
+      min-height: 18px;
+      margin-bottom: 6px;
+    }
+    ul {
+      margin: 0;
+      padding-left: 18px;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+    li {
+      margin: 3px 0;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 160px 1fr;
+      gap: 8px;
+      align-items: center;
+    }
+    input[type="text"], input[type="number"], select {
+      width: 100%;
+      box-sizing: border-box;
+      background: #0f131b;
+      color: #e6ebf5;
+      border: 1px solid #364159;
+      border-radius: 4px;
+      padding: 4px 6px;
+      font-size: 12px;
+    }
+    .muted {
+      color: #8c98b0;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="header-row">
+      <h1>音声認識 (Chrome Web Speech)</h1>
+      <button id="refresh-btn" type="button">更新</button>
+    </div>
+    <div class="badges">
+      <span id="badge-mode" class="badge">モード: -</span>
+      <span id="badge-server" class="badge">サーバー: -</span>
+      <span id="badge-chrome" class="badge">Chrome: -</span>
+      <span id="badge-ync" class="badge">ゆかコネ: -</span>
+    </div>
+    <div class="btn-row">
+      <button id="start-btn" type="button" class="primary">開始</button>
+      <button id="stop-btn" type="button" class="danger">停止</button>
+      <button id="restart-chrome-btn" type="button">Chrome 立て直し</button>
+      <button id="reconnect-ync-btn" type="button">ゆかコネ再接続</button>
+    </div>
+    <p id="status-msg" class="muted"></p>
+  </div>
+
+  <div id="conflict-banner" class="banner" hidden></div>
+
+  <div class="card">
+    <h2>リアルタイム認識ログ（メモリのみ・非保存）</h2>
+    <div id="interim-box" class="interim">待機中...</div>
+    <ul id="final-list"><li class="muted">まだ認識結果がありません</li></ul>
+  </div>
+
+  <details class="card">
+    <summary style="cursor:pointer; font-weight:600;">詳細設定（言語・ポート・ゆかコネ連携）</summary>
+    <div class="grid" style="margin-top:10px;">
+      <label for="cfg-lang">認識言語</label>
+      <input id="cfg-lang" type="text" value="ja-JP">
+
+      <label for="cfg-port">待ち受けポート</label>
+      <input id="cfg-port" type="number" min="1024" max="65535" value="18776">
+
+      <label for="cfg-autostart">Marust 起動時に自動開始</label>
+      <input id="cfg-autostart" type="checkbox" style="width:auto;">
+
+      <label for="cfg-inlet">voice-inlet へ転送</label>
+      <input id="cfg-inlet" type="checkbox" style="width:auto;" checked>
+
+      <label for="cfg-ync-enabled">ゆかコネ WS ブリッジ有効</label>
+      <input id="cfg-ync-enabled" type="checkbox" style="width:auto;">
+
+      <label for="cfg-ync-interim">ゆかコネへ未確定(@)も送る</label>
+      <input id="cfg-ync-interim" type="checkbox" style="width:auto;" checked>
+
+      <label for="cfg-ync-mode">ゆかコネポート方式</label>
+      <select id="cfg-ync-mode">
+        <option value="auto">自動 (port.js)</option>
+        <option value="fixed">固定ポート</option>
+      </select>
+
+      <label for="cfg-ync-port">ゆかコネ固定ポート</label>
+      <input id="cfg-ync-port" type="number" min="1" max="65535" value="30000">
+
+      <label for="cfg-chrome-path">Chrome.exe パス (空欄=自動)</label>
+      <input id="cfg-chrome-path" type="text" placeholder="自動検出">
+    </div>
+    <div class="btn-row">
+      <button id="save-btn" type="button" class="primary">設定を保存</button>
+      <span id="save-msg" class="muted"></span>
+    </div>
+  </details>
+
+  <script src="panel.js"></script>
+</body>
+</html>

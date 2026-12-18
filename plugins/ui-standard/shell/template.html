@@ -7,11 +7,12 @@
     <div class="menu" data-menu="file"><button class="menu-btn" type="button" aria-haspopup="true" aria-expanded="false">ファイル</button><div class="menu-pop" role="menu" hidden></div></div>
     <div class="menu" data-menu="edit"><button class="menu-btn" type="button" aria-haspopup="true" aria-expanded="false">編集</button><div class="menu-pop" role="menu" hidden></div></div>
     <div class="menu" data-menu="view"><button class="menu-btn" type="button" aria-haspopup="true" aria-expanded="false">表示</button><div class="menu-pop" role="menu" hidden></div></div>
-    <div class="menu" data-menu="profile"><button class="menu-btn" type="button" aria-haspopup="true" aria-expanded="false">プロファイル</button><div class="menu-pop" role="menu" hidden></div></div>
+    <div class="menu" data-menu="profile"><button class="menu-btn" type="button" aria-haspopup="true" aria-expanded="false">配置</button><div class="menu-pop" role="menu" hidden></div></div>
     <div class="menu" data-menu="tools"><button class="menu-btn" type="button" aria-haspopup="true" aria-expanded="false">ツール</button><div class="menu-pop" role="menu" hidden></div></div>
     <div class="menu" data-menu="level"><button class="menu-btn" type="button" aria-haspopup="true" aria-expanded="false">段階</button><div class="menu-pop" role="menu" hidden></div></div>
     <div class="menu" data-menu="look"><button class="menu-btn" type="button" aria-haspopup="true" aria-expanded="false">見た目</button><div class="menu-pop" role="menu" hidden></div></div>
     <div class="menu" data-menu="help"><button class="menu-btn" type="button" aria-haspopup="true" aria-expanded="false">ヘルプ</button><div class="menu-pop" role="menu" hidden></div></div>
+    <button id="reload-everything" class="menu-btn" type="button" title="プラグインと画面を再読み込み">↻ 全体を再読み込み</button>
     <span class="menu-spacer"></span>
     <span id="mode-badge" class="mode-badge" title="モード（開発者用）"></span>
     <p id="connection-status" class="wait" aria-live="polite">丸スト: つながっていません</p>
@@ -52,6 +53,7 @@
     <section class="card" data-panel="plugin-manager">
       <h2>プラグインの管理</h2>
       <p class="timer-hint" id="plugin-manager-hint"></p>
+      <div id="plugin-manager-reload"></div>
       <div id="plugin-manager-install"></div>
       <div id="plugin-manager-make"></div>
       <div id="plugin-manager-list"><p class="empty">読み込み中…</p></div>
@@ -92,10 +94,11 @@
         <div class="timer-setup">
           <label>サイト <select id="site-add-site"></select></label>
           <label id="site-add-name-wrap" hidden>サイト名 <input id="site-add-name" type="text" maxlength="40" autocomplete="off" placeholder="例: マイサイト" /></label>
-          <label>送り先 <select id="site-add-ingest"></select></label>
+          <label id="site-add-ingest-wrap">送り先 <select id="site-add-ingest"></select></label>
         </div>
+        <div id="site-add-existing" class="site-add-existing" hidden></div>
         <p class="timer-hint" id="site-add-links"></p>
-        <div class="timer-setup">
+        <div class="timer-setup site-add-fields">
           <label>配信の送り先（サーバー URL） <input id="site-add-server" type="text" maxlength="300" autocomplete="off" spellcheck="false" placeholder="rtmp://…" /></label>
           <label>配信キー（人に見せない合言葉） <input id="site-add-key" type="password" maxlength="300" autocomplete="off" placeholder="未設定" /></label>
         </div>
@@ -103,6 +106,7 @@
         <p class="timer-hint" id="site-add-tos"></p>
         <div class="timer-actions"><button class="timer-btn primary" id="site-add-run" type="button" data-need="write">このサイトを足す</button></div>
         <p id="site-add-status" class="timer-hint" aria-live="polite"></p>
+        <div id="site-add-after" class="site-add-after" hidden></div>
         <details class="adv">
           <summary>詳しい設定（URL を自分で入れる）</summary>
           <h3>新規作成</h3>
@@ -124,32 +128,57 @@
         </details>
       </div>
     </section>
-    <section class="card" data-panel="secrets">
-      <h2>金庫</h2>
-      <div id="site-login" hidden>
+    <section class="card secrets-panel" data-panel="secrets">
+      <h2>金庫・ログインの結び直し</h2>
+      <div class="secrets-hero">
+        <h3 class="secrets-hero-title">配信サイトのログイン管理</h3>
+        <p class="timer-hint secrets-hero-desc">ログインが切れたり、コメント連携・翻訳が止まったときは、対象サイトの「結び直す」ボタンを押してブラウザで再ログインしてください。</p>
+      </div>
+      <div id="site-login" class="secrets-section" hidden>
         <h3 id="site-login-title"></h3>
-        <div id="site-login-pair" hidden>
+        <div id="site-login-pair" class="secrets-pair-box" hidden>
           <p class="timer-hint" id="site-login-pair-text"></p>
           <button class="timer-btn" type="button" id="site-login-pair-btn" data-need="write"></button>
           <strong id="site-login-pair-code" class="pair-code" style="font-size:1.6em;letter-spacing:.15em"></strong>
         </div>
-        <div id="site-login-list"></div>
+        <div id="site-login-list" class="secrets-site-list"></div>
       </div>
-      <div id="secret-list"><p class="empty">読み込み中…</p></div>
-      <div id="secret-admin" hidden>
-        <div class="timer-actions" id="oauth-reauth-actions">
-          <span>ログインが切れたサイト:</span>
+      <div id="secret-admin" class="secrets-section" hidden>
+        <h3>OAuth ログインの結び直し</h3>
+        <p class="timer-hint">「結び直す」を押すとブラウザの許可画面が開きます。許可して丸ストに戻ると完了します（複数サイトをまとめて行う場合は「順番に結び直す」を使えます）。</p>
+        <div class="timer-actions secrets-reauth-actions" id="oauth-reauth-actions">
           <button class="timer-btn primary" type="button" id="oauth-reauth-all" hidden>順番に結び直す</button>
         </div>
-        <p class="timer-hint">※結び直しは 1 つずつ行います。引っ越しのあとなど全部切れているときは「順番に結び直す」を押すと、ブラウザの許可画面が 1 つずつ開きます（許可して戻ると、次が開きます）。</p>
         <p id="oauth-reauth-status" class="timer-hint" aria-live="polite"></p>
-        <div class="timer-setup">
-          <label>名前 <input id="secret-name" type="text" maxlength="64" autocomplete="off" /></label>
-          <label>値 <input id="secret-value" type="password" autocomplete="new-password" placeholder="未設定" /></label>
-          <button class="timer-btn" id="secret-save" type="button" data-need="write">保存</button>
-        </div>
-        <p id="secret-status" class="timer-hint" aria-live="polite"></p>
       </div>
+      <div id="gcal-oauth" class="secrets-section" hidden>
+        <h3 id="gcal-oauth-title"></h3>
+        <p class="timer-hint" id="gcal-oauth-note"></p>
+        <p class="timer-hint" id="gcal-oauth-state" aria-live="polite"></p>
+        <div class="timer-setup" id="gcal-oauth-form">
+          <label id="gcal-oauth-id-label"> <input id="gcal-oauth-client-id" type="text" maxlength="2000" autocomplete="off" spellcheck="false" /></label>
+          <label id="gcal-oauth-secret-label"> <input id="gcal-oauth-client-secret" type="password" maxlength="2000" autocomplete="new-password" /></label>
+        </div>
+        <div class="timer-actions">
+          <button class="timer-btn primary" type="button" id="gcal-oauth-save" data-need="write"></button>
+          <button class="timer-btn" type="button" id="gcal-oauth-login" data-need="write"></button>
+          <button class="timer-btn" type="button" id="gcal-oauth-rekey" data-need="write"></button>
+        </div>
+        <p class="timer-hint"><a id="gcal-oauth-guide" href="#" target="_blank" rel="noopener noreferrer"></a></p>
+        <p id="gcal-oauth-status" class="timer-hint" aria-live="polite"></p>
+      </div>
+      <details class="secrets-vault-details">
+        <summary>金庫の鍵一覧・手動設定（上級者向け）</summary>
+        <div class="secrets-vault-body">
+          <div id="secret-list" class="secrets-vault-list"><p class="empty">読み込み中…</p></div>
+          <div class="timer-setup secrets-manual-form">
+            <label>名前 <input id="secret-name" type="text" maxlength="64" autocomplete="off" /></label>
+            <label>値 <input id="secret-value" type="password" autocomplete="new-password" placeholder="未設定" /></label>
+            <button class="timer-btn" id="secret-save" type="button" data-need="write">保存</button>
+          </div>
+          <p id="secret-status" class="timer-hint" aria-live="polite"></p>
+        </div>
+      </details>
     </section>
     <section class="card" data-panel="clients">
       <h2>接続端末</h2>

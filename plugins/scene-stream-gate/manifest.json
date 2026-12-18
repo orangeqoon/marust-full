@@ -1,0 +1,70 @@
+{
+  "id": "scene-stream-gate",
+  "name": "シーン連動配信制御",
+  "category": "tool",
+  "tags": [
+    "OBS",
+    "シーン",
+    "配信",
+    "VK",
+    "睡眠"
+  ],
+  "version": "0.2.0",
+  "tier": "standard",
+  "manifestVersion": 2,
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "integration",
+  "feature": {
+    "label": "シーン連動配信制御",
+    "hint": "OBSのシーン変更や配信開始を受け取り、指定シーン（例: 寝る）でVKの配信を停止し、他シーンで再開します（Liveなど他の出力は触りません）。",
+    "level": "standard",
+    "activation": "live",
+    "group": "stream",
+    "order": 57,
+    "openPanel": "plugin:scene-stream-gate:main"
+  },
+  "provides": [
+    "ui.panel@1"
+  ],
+  "needs": [
+    "obs.events",
+    "obs.read",
+    "api.call",
+    "storage"
+  ],
+  "defaultMode": "live",
+  "audience": "public",
+  "stability": "stable",
+  "subscribes": [
+    "broadcast.started",
+    "stream.started"
+  ],
+  "actions": {
+    "getStatus": "read",
+    "saveConfig": "write",
+    "syncNow": "write"
+  },
+  "panels": [
+    {
+      "name": "main",
+      "title": "シーン連動配信制御",
+      "file": "ui/panel.html",
+      "menu": {
+        "key": "scene-stream-gate",
+        "title": "シーン連動配信制御…",
+        "desc": "OBSのシーン変更に応じて指定した配信先（例: 寝るシーンでVK停止）を自動制御します。",
+        "order": 57,
+        "in": "tools"
+      }
+    }
+  ],
+  "api": {
+    "calls": [
+      "destination.list",
+      "destination.start",
+      "destination.stop"
+    ]
+  },
+  "coreApi": 2
+}

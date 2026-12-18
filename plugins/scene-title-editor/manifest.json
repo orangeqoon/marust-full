@@ -1,0 +1,60 @@
+{
+  "id": "scene-title-editor",
+  "name": "シーン対応表エディタ",
+  "category": "tool",
+  "tags": [
+    "OBS",
+    "題名",
+    "シーン",
+    "対応表"
+  ],
+  "version": "1.0.5",
+  "tier": "standard",
+  "manifestVersion": 2,
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "ui",
+  "feature": {
+    "label": "シーン対応表エディタ",
+    "hint": "OBS番組シーンと題名・カテゴリの対応表を表で編集します。行の追加・削除・シーン名の変更、題名だけ／カテゴリだけも可。",
+    "level": "standard",
+    "activation": "live",
+    "group": "title",
+    "order": 57,
+    "openPanel": "plugin:scene-title-editor:main"
+  },
+  "provides": [
+    "ui.panel@1"
+  ],
+  "needs": [
+    "api.call"
+  ],
+  "defaultMode": "live",
+  "audience": "public",
+  "stability": "stable",
+  "subscribes": [],
+  "actions": {
+    "getEditor": "read",
+    "saveMapping": "write"
+  },
+  "panels": [
+    {
+      "name": "main",
+      "title": "シーン対応表エディタ",
+      "file": "ui/panel.html",
+      "menu": {
+        "key": "scene-title-editor",
+        "title": "シーン対応表エディタ…",
+        "desc": "番組シーンと題名・カテゴリの対応表を表で編集します（追加・削除・シーン名変更、題名またはカテゴリだけも可）。",
+        "order": 57,
+        "in": "tools"
+      }
+    }
+  ],
+  "api": {
+    "calls": [
+      "favorites.get"
+    ]
+  },
+  "coreApi": 2
+}

@@ -10,7 +10,8 @@ const specs = {
   'features.set': {
     permission: 'write',
     windowOnly: true,
-    description: '「機能」を入れる／切る。id は features.list にあるもの。入れる＝そのプラグインのモードを変える（guide の機能は「使う」の印だけ）。配信中は切れない。ウィンドウだけ',
+    allowNative: true,
+    description: '「機能」を入れる／切る。id は features.list にあるもの。入れる＝そのプラグインのモードを変える（guide の機能は「使う」の印だけ）。配信中は切れない。ウィンドウと CLI',
     params: {
       id: { type: 'string', required: true, max: 64, error: 'bad-id', typeError: 'bad-id' },
       enabled: { type: 'boolean', required: true, typeError: 'bad-value' }
@@ -24,7 +25,8 @@ const specs = {
   'features.setSet': {
     permission: 'write',
     windowOnly: true,
-    description: '「セット」を入れる／切る。中の機能を features.set と同じ道で 1 つずつ入れる／切る（外のサイトへ書く機能は guide のまま。足りない機能は取りに行かない）。配信中は切れない。ウィンドウだけ',
+    allowNative: true,
+    description: '「セット」を入れる／切る。中の機能を features.set と同じ道で 1 つずつ入れる／切る（外のサイトへ書く機能は guide のまま。足りない機能は取りに行かない）。配信中は切れない。ウィンドウと CLI',
     params: {
       id: { type: 'string', required: true, max: 64, error: 'bad-id', typeError: 'bad-id' },
       enabled: { type: 'boolean', required: true, typeError: 'bad-value' }

@@ -1,0 +1,8 @@
+/receiver/releases/
+/receiver/publish/
+/windows/out/
+/windows/stage/
+**/bin/
+**/obj/
+*.pfx
+receiver-root.txt

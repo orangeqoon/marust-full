@@ -14,7 +14,7 @@
       "hub.forceLegacy"
     ]
   },
-  "version": "1.2.0",
+  "version": "1.2.5",
   "tier": "advanced",
   "manifestVersion": 2,
   "runtime": "inproc",
@@ -66,12 +66,14 @@
   "ui": {
     "menu": [
       {
-        "label": "プラグインとモード（開発者用）",
-        "openPanel": "modes"
+        "label": "開発者用：プラグインとモード",
+        "openPanel": "modes",
+        "where": "help"
       },
       {
-        "label": "プラグインの詳細（開発者用）",
-        "openPanel": "plugins"
+        "label": "開発者用：プラグインの詳細",
+        "openPanel": "plugins",
+        "where": "help"
       }
     ],
     "parentActions": [

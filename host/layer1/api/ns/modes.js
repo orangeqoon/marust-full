@@ -15,7 +15,8 @@ const specs = {
   'modes.set': {
     permission: 'write',
     windowOnly: true,
-    description: 'プラグインのモードを変える。ウィンドウだけ。live は id の確認が必要',
+    allowNative: true,
+    description: 'プラグインのモードを変える。ウィンドウと CLI。live は id の確認が必要',
     params: {
       id: { type: 'string', required: true, max: 32, emptyError: 'bad-id' },
       mode: { type: 'string', required: true, enum: ['legacy', 'shadow', 'live'], error: 'bad-mode' },
@@ -25,8 +26,9 @@ const specs = {
   'modes.setMany': {
     permission: 'write',
     windowOnly: true,
+    allowNative: true,
     devOnly: true,
-    description: '題名送信のサイト（id が site- で始まるもの）のモードを、まとめて shadow か live か legacy にする。開発者用。ウィンドウだけ',
+    description: '題名送信のサイト（id が site- で始まるもの）のモードを、まとめて shadow か live か legacy にする。開発者用。ウィンドウと CLI',
     params: {
       mode: { type: 'string', required: true, enum: ['legacy', 'shadow', 'live'], error: 'bad-mode' },
       ids: { type: 'array', required: false, max: 64, error: 'bad-ids', typeError: 'bad-ids', item: { type: 'string', max: 32 } }
@@ -35,7 +37,8 @@ const specs = {
   'modes.setDefault': {
     permission: 'write',
     windowOnly: true,
-    description: '既定のモードを変える。作者用モードのプラグインがあるときだけ。ウィンドウだけ。live は不可。無いときは unavailable',
+    allowNative: true,
+    description: '既定のモードを変える。作者用モードのプラグインがあるときだけ。ウィンドウと CLI。live は不可。無いときは unavailable',
     params: {
       mode: { type: 'string', required: true, enum: ['legacy', 'shadow', 'live'], error: 'bad-mode' }
     }

@@ -276,15 +276,20 @@ async function main() {
     const manifest = readJson(path.join(COMMUNITY, 'gcal', 'manifest.json'));
     const schema = path.join(COMMUNITY, 'gcal', manifest.configSchema);
     assert.strictEqual(manifest.id, 'gcal');
+    assert.strictEqual(manifest.version, '1.2.8');
     assert.strictEqual(manifest.manifestVersion, 2);
     assert.strictEqual(manifest.runtime, 'inproc');
     assert.strictEqual(manifest.defaultMode, 'legacy');
     assert.deepStrictEqual(manifest.provides, ['session.recorder@1', 'ui.panel@1']);
-    assert.deepStrictEqual(manifest.subscribes, ['session.*']);
+    assert.deepStrictEqual(manifest.subscribes, ['session.*', 'plugin.dataChanged', 'stream.metadata.changed', 'auth.reauthCompleted']);
     assert.deepStrictEqual(manifest.secrets, ['google.oauth']);
     assert.strictEqual(manifest.timeouts.onEvent, 15000);
     assert.strictEqual(manifest.actions.getStatus, 'read');
     assert.strictEqual(manifest.actions.flushQueue, 'write');
+    assert.strictEqual(manifest.actions.getRecords, 'read');
+    assert.strictEqual(manifest.actions.retrySession, 'write');
+    assert.strictEqual(manifest.actions.getSettings, 'read');
+    assert.strictEqual(manifest.actions.setSettings, 'write');
     assert.strictEqual(manifest.panels.length, 1);
     assert.strictEqual(manifest.panels[0].file, 'ui/panel.html');
     assert.ok(fs.existsSync(schema));
@@ -396,23 +401,25 @@ async function main() {
     }
   });
 
-  await test('C4 D6 same title merges at exactly 10 minutes', async () => {
+  await test('C4 D6 same title merges at exactly 10 minutes on resume', async () => {
     const bag = boot({ mode: 'live' });
     try {
-      const endAt = plus(T0, 2 * MIN);
-      const again = plus(endAt, 10 * MIN);
+      const pauseAt = plus(T0, 2 * MIN);
+      const again = plus(pauseAt, 10 * MIN);
       await bag.plugin.load(bag.ctx);
       await bag.plugin.onEvent('session.started', session({ startedAt: T0, plannedSec: 3600 }), meta(T0));
-      await bag.plugin.onEvent('session.ended', session({
-        state: 'ended',
+      await bag.plugin.onEvent('session.paused', session({
+        state: 'paused',
         startedAt: T0,
-        endedAt: endAt
-      }), meta(endAt));
+        segments: [{ startedAt: T0, endedAt: pauseAt }]
+      }), meta(pauseAt));
       const id = Array.from(bag.google.events.keys())[0];
-      await bag.plugin.onEvent('session.started', session({
-        id: 's-2',
-        startedAt: again,
-        plannedSec: 1800
+      await bag.plugin.onEvent('session.resumed', session({
+        id: 's-1',
+        state: 'running',
+        startedAt: T0,
+        plannedSec: 1800,
+        segments: [{ startedAt: T0, endedAt: pauseAt }, { startedAt: again }]
       }), meta(again));
       assert.strictEqual(posts(bag.google).length, 1);
       assert.strictEqual(bag.google.events.size, 1);
@@ -480,7 +487,7 @@ async function main() {
     }
   });
 
-  await test('C5 ending and starting again immediately extends the same event', async () => {
+  await test('C5 ending and starting a new session immediately creates a separate event', async () => {
     const bag = boot({ mode: 'live' });
     try {
       const endAt = plus(T0, 120 * 1000);
@@ -496,16 +503,19 @@ async function main() {
         startedAt: T0,
         endedAt: endAt
       }), meta(endAt));
+      const firstId = Array.from(bag.google.events.keys())[0];
       await bag.plugin.onEvent('session.started', session({
         id: 's-2',
         title: '続き',
         startedAt: endAt,
         plannedSec: null
       }), meta(endAt));
-      assert.strictEqual(posts(bag.google).length, 1);
-      assert.strictEqual(bag.google.events.size, 1);
-      const id = Array.from(bag.google.events.keys())[0];
-      assert.strictEqual(bag.google.events.get(id).end.dateTime, plus(endAt, 3600 * 1000));
+      assert.strictEqual(posts(bag.google).length, 2);
+      assert.strictEqual(bag.google.events.size, 2);
+      assert.strictEqual(bag.google.events.get(firstId).end.dateTime, endAt);
+      const second = bodyOf(posts(bag.google)[1]);
+      assert.strictEqual(second.start.dateTime, endAt);
+      assert.strictEqual(second.end.dateTime, plus(endAt, 3600 * 1000));
     } finally {
       bag.plugin.destroy();
       rimraf(bag.dir);
@@ -605,15 +615,24 @@ async function main() {
     }
   });
 
-  await test('events that are not from sessions and retitle do nothing', async () => {
+  await test('foreign events are ignored and a title change patches the marked calendar event', async () => {
     const bag = boot({ mode: 'live' });
     try {
       await bag.plugin.load(bag.ctx);
       const foreign = Object.assign({}, meta(T0), { source: 'gcal' });
       await bag.plugin.onEvent('session.started', session({ startedAt: T0 }), foreign);
-      await bag.plugin.onEvent('session.retitled', session({ title: '変更', startedAt: T0 }), meta(T0));
       assert.strictEqual(bag.google.calls.length, 0);
       assert.strictEqual(bag.plugin.actions.getStatus({}, bag.ctx).lastOp, null);
+
+      await bag.plugin.onEvent('session.started', session({ startedAt: T0, title: '開始題名' }), meta(T0));
+      assert.strictEqual(posts(bag.google).length, 1);
+      const createdId = Array.from(bag.google.events.keys())[0];
+      await bag.plugin.onEvent('session.retitled', session({ title: '変更題名', startedAt: T0 }), meta(T0));
+      await until(() => patches(bag.google).some((call) => bodyOf(call).summary === '変更題名'));
+      assert.strictEqual(bag.google.events.get(createdId).summary, '変更題名');
+      await bag.plugin.onEvent('stream.metadata.changed', { title: '一括変更題名' }, { source: 'bulk-title', occurredAt: T0 });
+      await until(() => patches(bag.google).some((call) => bodyOf(call).summary === '一括変更題名'));
+      assert.strictEqual(bag.google.events.get(createdId).summary, '一括変更題名');
     } finally {
       bag.plugin.destroy();
       rimraf(bag.dir);
@@ -642,10 +661,11 @@ async function main() {
       }));
       await bag.plugin.load(bag.ctx);
       const again = plus(endAt, 5 * MIN);
-      await bag.plugin.onEvent('session.started', session({
+      await bag.plugin.onEvent('session.resumed', session({
         id: 's-new',
-        startedAt: again,
-        plannedSec: 600
+        startedAt: T0,
+        plannedSec: 600,
+        segments: [{ startedAt: T0, endedAt: endAt }, { startedAt: again }]
       }), meta(again));
       assert.strictEqual(patches(bag.google).length, 0);
       assert.ok(bag.google.calls.some((call) => call.method === 'GET' && call.url.indexOf('evt-foreign') !== -1));
@@ -792,18 +812,18 @@ async function main() {
     }
   });
 
-  await test('restart reloads the previous event and merges', async () => {
+  await test('restart reloads the previous event and merges on resume', async () => {
     const bag = boot({ mode: 'live' });
     try {
-      const endAt = plus(T0, 2 * MIN);
-      const again = plus(endAt, 5 * MIN);
+      const pauseAt = plus(T0, 2 * MIN);
+      const again = plus(pauseAt, 5 * MIN);
       await bag.plugin.load(bag.ctx);
       await bag.plugin.onEvent('session.started', session({ startedAt: T0, plannedSec: 3600 }), meta(T0));
-      await bag.plugin.onEvent('session.ended', session({
-        state: 'ended',
+      await bag.plugin.onEvent('session.paused', session({
+        state: 'paused',
         startedAt: T0,
-        endedAt: endAt
-      }), meta(endAt));
+        segments: [{ startedAt: T0, endedAt: pauseAt }]
+      }), meta(pauseAt));
       const id = Array.from(bag.google.events.keys())[0];
       bag.plugin.destroy();
       const next = createGcal({
@@ -814,10 +834,12 @@ async function main() {
       });
       await next.load(bag.ctx);
       const before = bag.google.calls.length;
-      await next.onEvent('session.started', session({
-        id: 's-2',
-        startedAt: again,
-        plannedSec: 900
+      await next.onEvent('session.resumed', session({
+        id: 's-1',
+        state: 'running',
+        startedAt: T0,
+        plannedSec: 900,
+        segments: [{ startedAt: T0, endedAt: pauseAt }, { startedAt: again }]
       }), meta(again));
       const fresh = bag.google.calls.slice(before);
       assert.strictEqual(fresh.filter((call) => call.method === 'POST' && call.url.indexOf('/events') !== -1).length, 0);
@@ -908,32 +930,63 @@ async function main() {
       const id = Array.from(bag.google.events.keys())[0];
       assert.strictEqual(bag.google.events.get(id).end.dateTime, plus(T0, 120 * 1000));
       const inside = plus(bag.google.events.get(id).end.dateTime, 5 * MIN);
-      await bag.plugin.onEvent('session.started', session({
-        id: 's-2',
+      await bag.plugin.onEvent('session.resumed', session({
+        id: 's-1',
         title: '配信',
         source: 'obs',
-        startedAt: inside,
-        plannedSec: 60
+        state: 'running',
+        startedAt: T0,
+        plannedSec: 60,
+        segments: [{ startedAt: T0, endedAt: endAt }, { startedAt: inside }]
       }), meta(inside));
       assert.strictEqual(posts(bag.google).length, 1);
-      await bag.plugin.onEvent('session.ended', session({
-        id: 's-2',
+      await bag.plugin.onEvent('session.paused', session({
+        id: 's-1',
         title: '配信',
         source: 'obs',
-        state: 'ended',
-        startedAt: inside,
-        endedAt: plus(inside, 3 * MIN)
+        state: 'paused',
+        startedAt: T0,
+        segments: [{ startedAt: T0, endedAt: endAt }, { startedAt: inside, endedAt: plus(inside, 3 * MIN) }]
       }), meta(plus(inside, 3 * MIN)));
       const outside = plus(bag.google.events.get(id).end.dateTime, 6 * MIN);
       const postsBefore = posts(bag.google).length;
-      await bag.plugin.onEvent('session.started', session({
-        id: 's-3',
+      await bag.plugin.onEvent('session.resumed', session({
+        id: 's-1',
         title: '配信',
         source: 'obs',
-        startedAt: outside,
-        plannedSec: 60
+        state: 'running',
+        startedAt: T0,
+        plannedSec: 60,
+        segments: [{ startedAt: outside }]
       }), meta(outside));
       assert.strictEqual(posts(bag.google).length, postsBefore + 1);
+    } finally {
+      bag.plugin.destroy();
+      rimraf(bag.dir);
+    }
+  });
+
+  await test('mergeGapMinutes 0 disables merging even on immediate resume', async () => {
+    const bag = boot({ mode: 'live', config: { mergeGapMinutes: 0 } });
+    try {
+      const pauseAt = plus(T0, 2 * MIN);
+      await bag.plugin.load(bag.ctx);
+      await bag.plugin.onEvent('session.started', session({ id: 's-z', startedAt: T0, plannedSec: 600 }), meta(T0));
+      await bag.plugin.onEvent('session.paused', session({
+        id: 's-z',
+        state: 'paused',
+        startedAt: T0,
+        segments: [{ startedAt: T0, endedAt: pauseAt }]
+      }), meta(pauseAt));
+      await bag.plugin.onEvent('session.resumed', session({
+        id: 's-z',
+        state: 'running',
+        startedAt: T0,
+        plannedSec: 600,
+        segments: [{ startedAt: T0, endedAt: pauseAt }, { startedAt: pauseAt }]
+      }), meta(pauseAt));
+      assert.strictEqual(posts(bag.google).length, 2);
+      assert.strictEqual(bag.google.events.size, 2);
     } finally {
       bag.plugin.destroy();
       rimraf(bag.dir);
@@ -1026,6 +1079,191 @@ async function main() {
       rimraf(first.dir);
       rimraf(second.dir);
       rimraf(conflict.dir);
+    }
+  });
+
+  await test('per-session records persist transitions without titles or secrets', async () => {
+    const bag = boot({ mode: 'live' });
+    try {
+      await bag.plugin.load(bag.ctx);
+      await bag.plugin.onEvent('session.started', session({ id: 'record-1', title: '秘密にしない題名', startedAt: T0 }), meta(T0));
+      await bag.plugin.onEvent('session.ended', session({ id: 'record-1', title: '秘密にしない題名', endedAt: plus(T0, 2 * MIN), state: 'ended' }), meta(plus(T0, 2 * MIN)));
+      const first = bag.plugin.actions.getRecords({});
+      assert.strictEqual(first.ok, true);
+      assert.strictEqual(first.rows.length, 1);
+      assert.deepStrictEqual(Object.keys(first.rows[0]).sort(), ['error', 'eventId', 'sessionId', 'state', 'updatedAt']);
+      assert.strictEqual(first.rows[0].sessionId, 'record-1');
+      assert.strictEqual(first.rows[0].state, 'sent');
+      assert.strictEqual(first.rows[0].error, null);
+      assert.ok(first.rows[0].eventId);
+      const savedText = fs.readFileSync(path.join(bag.dir, 'records.json'), 'utf8');
+      assert.strictEqual(savedText.indexOf('秘密にしない題名'), -1);
+      assert.strictEqual(savedText.indexOf('access-TEST'), -1);
+      bag.plugin.destroy();
+      const next = createGcal({ fetch: bag.google.fetch, now: bag.clock.now, setTimeout: bag.clock.setTimeout, clearTimeout: bag.clock.clearTimeout });
+      await next.load(bag.ctx);
+      assert.deepStrictEqual(next.actions.getRecords({ sessionIds: ['record-1'] }).rows, first.rows);
+      next.destroy();
+    } finally {
+      rimraf(bag.dir);
+    }
+  });
+
+  await test('targeted retry drains only the selected queued session', async () => {
+    const bag = boot({ mode: 'live' });
+    try {
+      const dueLater = bag.clock.now().getTime() + 60 * 1000;
+      fs.writeFileSync(path.join(bag.dir, 'queue.json'), JSON.stringify({ version: 1, items: [
+        { id: 'q-a', op: 'create', eventId: '', sessionId: 'A', title: 'A', start: T0, end: plus(T0, MIN), activityStart: '', activityEnd: '', description: '', calendarId: 'primary', attempts: 3, nextAt: dueLater },
+        { id: 'q-b', op: 'create', eventId: '', sessionId: 'B', title: 'B', start: T0, end: plus(T0, MIN), activityStart: '', activityEnd: '', description: '', calendarId: 'primary', attempts: 7, nextAt: dueLater }
+      ] }));
+      await bag.plugin.load(bag.ctx);
+      const before = readJson(path.join(bag.dir, 'queue.json')).items;
+      const retried = await bag.plugin.actions.retrySession({ sessionId: 'B' }, bag.ctx);
+      assert.strictEqual(retried.ok, true);
+      assert.strictEqual(retried.state, 'sent');
+      assert.strictEqual(posts(bag.google).length, 1);
+      assert.ok(posts(bag.google)[0].body.indexOf('"sessionId":"B"') !== -1);
+      const after = readJson(path.join(bag.dir, 'queue.json')).items;
+      assert.strictEqual(after.length, 1);
+      assert.strictEqual(after[0].sessionId, 'A');
+      assert.strictEqual(after[0].attempts, before[0].attempts);
+      assert.strictEqual(after[0].nextAt, before[0].nextAt);
+      assert.strictEqual(bag.plugin.actions.getRecords({ sessionIds: ['A'] }).rows[0].state, 'pending');
+      assert.strictEqual((await bag.plugin.actions.retrySession({ sessionId: 'unknown' }, bag.ctx)).error, 'not-found');
+      const sentAgain = await bag.plugin.actions.retrySession({ sessionId: 'B' }, bag.ctx);
+      assert.strictEqual(sentAgain.ok, true);
+      assert.strictEqual(sentAgain.sent, 0);
+      assert.strictEqual(posts(bag.google).length, 1);
+    } finally {
+      bag.plugin.destroy();
+      rimraf(bag.dir);
+    }
+  });
+
+  await test('settings API validates and preserves unrelated config and queued calendar ids', async () => {
+    const bag = boot({ mode: 'live', config: { description: 'keep', provisionalCountupSeconds: 900, calendarId: 'old' } });
+    try {
+      await bag.plugin.load(bag.ctx);
+      assert.deepStrictEqual(bag.plugin.actions.getSettings({}), { ok: true, calendarId: 'old', mergeGapMinutes: 10, minEventSeconds: 60 });
+      assert.strictEqual(bag.plugin.actions.setSettings({ calendarId: '../bad' }).error, 'bad-value');
+      assert.strictEqual(bag.plugin.actions.setSettings({ mergeGapMinutes: '5' }).error, 'bad-value');
+      assert.strictEqual(bag.plugin.actions.setSettings({ minEventSeconds: 1.5 }).error, 'bad-value');
+      assert.deepStrictEqual(bag.plugin.actions.setSettings({ calendarId: 'new', mergeGapMinutes: 5, minEventSeconds: 120 }), { ok: true, calendarId: 'new', mergeGapMinutes: 5, minEventSeconds: 120 });
+      const config = readJson(path.join(bag.dir, 'config.json'));
+      assert.strictEqual(config.description, 'keep');
+      assert.strictEqual(config.provisionalCountupSeconds, 900);
+      bag.secretBox.mode = 'unavailable';
+      await bag.plugin.onEvent('session.started', session({ id: 'queued-settings', startedAt: T0 }), meta(T0));
+      assert.strictEqual(readJson(path.join(bag.dir, 'queue.json')).items[0].calendarId, 'new');
+      assert.deepStrictEqual(bag.plugin.actions.setSettings({ calendarId: 'later' }).calendarId, 'later');
+      assert.strictEqual(readJson(path.join(bag.dir, 'queue.json')).items[0].calendarId, 'new');
+    } finally {
+      bag.plugin.destroy();
+      rimraf(bag.dir);
+    }
+  });
+
+  await test('shadow publishes and persists a secret-free record; legacy stays empty', async () => {
+    const shadow = boot({ mode: 'shadow' });
+    const published = [];
+    shadow.ctx.bus.publish = function (name, payload, info) { published.push({ name, payload, info }); return 1; };
+    try {
+      await shadow.plugin.load(shadow.ctx);
+      await shadow.plugin.onEvent('session.started', session({ id: 'shadow-1', startedAt: T0 }), meta(T0));
+      const row = shadow.plugin.actions.getRecords({}).rows[0];
+      assert.strictEqual(row.state, 'shadow');
+      assert.ok(published.some((item) => item.name === 'plugin.dataChanged' && item.payload.topic === 'calendar.record' && item.payload.state === 'shadow'));
+      assert.strictEqual(JSON.stringify(published).indexOf('access-TEST'), -1);
+    } finally { shadow.plugin.destroy(); rimraf(shadow.dir); }
+    const legacy = boot({ mode: 'legacy' });
+    try {
+      await legacy.plugin.load(legacy.ctx);
+      assert.deepStrictEqual(legacy.plugin.actions.getRecords({}), { ok: true, rows: [] });
+      assert.strictEqual(fs.existsSync(path.join(legacy.dir, 'records.json')), false);
+    } finally { legacy.plugin.destroy(); rimraf(legacy.dir); }
+  });
+
+  await test('auth.reauthCompleted for google immediately flushes queued events', async () => {
+    const bag = boot({ mode: 'live', secret: 'unavailable' });
+    try {
+      await bag.plugin.load(bag.ctx);
+      await bag.plugin.onEvent('session.started', session({ id: 'reauth-q1', startedAt: T0, plannedSec: 1800 }), meta(T0));
+      assert.strictEqual(bag.plugin.actions.getStatus({}, bag.ctx).queueCount, 1);
+      assert.strictEqual(bag.google.calls.length, 0);
+      bag.secretBox.mode = 'ok';
+      // Non-google or failed reauth should not flush
+      await bag.plugin.onEvent('auth.reauthCompleted', { site: 'youtube', state: 'succeeded', jobId: 'j1' }, { source: 'site-login' });
+      await bag.plugin.onEvent('auth.reauthCompleted', { site: 'google', state: 'failed', jobId: 'j2' }, { source: 'site-login' });
+      assert.strictEqual(bag.plugin.actions.getStatus({}, bag.ctx).queueCount, 1);
+      // Google succeeded reauth flushes immediately
+      await bag.plugin.onEvent('auth.reauthCompleted', { site: 'google', state: 'succeeded', jobId: 'j3' }, { source: 'site-login' });
+      const status = bag.plugin.actions.getStatus({}, bag.ctx);
+      assert.strictEqual(status.queueCount, 0);
+      assert.strictEqual(status.lastError, null);
+      assert.strictEqual(posts(bag.google).length, 1);
+    } finally {
+      bag.plugin.destroy();
+      rimraf(bag.dir);
+    }
+  });
+
+  await test('accepts independent timer.calendar plugin.dataChanged events from timer and ignores other sources', async () => {
+    const bag = boot({ mode: 'live' });
+    try {
+      await bag.plugin.load(bag.ctx);
+      await bag.plugin.onEvent('plugin.dataChanged', {
+        topic: 'timer.calendar',
+        event: 'session.started',
+        id: 'timer-other-1',
+        title: '無視されるべき',
+        source: 'timer',
+        startedAt: T0,
+        plannedSec: 600
+      }, { source: 'other-plugin', occurredAt: T0 });
+      assert.strictEqual(bag.google.calls.length, 0);
+
+      await bag.plugin.onEvent('plugin.dataChanged', {
+        topic: 'timer.calendar',
+        event: 'session.started',
+        id: 'timer-indep-1',
+        title: '配信中タイマー',
+        source: 'timer',
+        startedAt: T0,
+        plannedSec: 1800
+      }, { source: 'timer', occurredAt: T0 });
+
+      const tRetitle = plus(T0, 30 * 1000);
+      await bag.plugin.onEvent('plugin.dataChanged', {
+        topic: 'timer.calendar',
+        event: 'session.retitled',
+        id: 'timer-indep-1',
+        title: '配信中タイマー改',
+        source: 'timer'
+      }, { source: 'timer', occurredAt: tRetitle });
+
+      const tEnd = plus(T0, 3 * MIN);
+      await bag.plugin.onEvent('plugin.dataChanged', {
+        topic: 'timer.calendar',
+        event: 'session.ended',
+        id: 'timer-indep-1',
+        source: 'timer',
+        endedAt: tEnd
+      }, { source: 'timer', occurredAt: tEnd });
+
+      assert.strictEqual(posts(bag.google).length, 1);
+      assert.strictEqual(bodyOf(posts(bag.google)[0]).summary, '配信中タイマー');
+      assert.strictEqual(patches(bag.google).length, 2);
+      assert.strictEqual(bodyOf(patches(bag.google)[0]).summary, '配信中タイマー改');
+      assert.strictEqual(bodyOf(patches(bag.google)[1]).end.dateTime, tEnd);
+
+      const rec = bag.plugin.actions.getRecords({ sessionIds: ['timer-indep-1'] }, bag.ctx);
+      assert.strictEqual(rec.ok, true);
+      assert.strictEqual(rec.rows.length, 1);
+      assert.strictEqual(rec.rows[0].state, 'sent');
+    } finally {
+      bag.plugin.destroy();
+      rimraf(bag.dir);
     }
   });
 

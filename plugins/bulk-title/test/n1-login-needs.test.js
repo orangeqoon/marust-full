@@ -68,10 +68,12 @@ async function check(site, expected) {
     await check(boot(createSiteRumble, {}), { ready: false, need: 'cookies', how: 'extension' });
     await check(boot(createSiteRumble, { 'cookies.rumble-main': { u_s: 'SECRETVALUE' } }), { ready: true, need: null, how: 'extension' });
   });
-  await test('SOOP: Cookie なし -> cookies、Cookie だけ -> config、両方 -> ready', async () => {
+  await test('SOOP: Cookie なし -> cookies、Cookie のみ -> ready、enabled:false -> config、両方 -> ready', async () => {
     const cookie = { 'cookies.soop-main': { PdboxTicket: 'SECRETVALUE' } };
     await check(boot(createSiteSoop, {}), { ready: false, need: 'cookies', how: 'extension' });
-    await check(boot(createSiteSoop, cookie), { ready: false, need: 'config', how: 'extension' });
+    await check(boot(createSiteSoop, cookie), { ready: true, need: null, how: 'extension' });
+    const disabled = Object.assign({ 'capture.soop-main.soop-save': { enabled: false, url: 'https://api-broadcast.sooplive.com/broad/setting', method: 'POST', body: { title: 'old' }, headers: {} } }, cookie);
+    await check(boot(createSiteSoop, disabled), { ready: false, need: 'config', how: 'extension' });
     const both = Object.assign({ 'capture.soop-main.soop-save': { url: 'https://api-broadcast.sooplive.com/broad/setting', method: 'POST', body: { title: 'old' }, headers: {} } }, cookie);
     await check(boot(createSiteSoop, both), { ready: true, need: null, how: 'extension' });
   });

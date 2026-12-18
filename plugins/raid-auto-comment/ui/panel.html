@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <script src="panel-state.js"></script>
+  <meta charset="utf-8">
+  <title>Twitch レイド自動コメント</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <section class="panel-card">
+    <div class="header-row">
+      <h1>Twitch レイド自動コメント</h1>
+      <div class="header-controls">
+        <span id="mode-badge" class="badge badge-legacy">モード: legacy</span>
+        <button id="enabled-btn" type="button" class="toggle-on" aria-pressed="true">自動返信: ON</button>
+        <button id="reconnect-btn" type="button">再接続</button>
+        <button id="refresh-btn" type="button">更新</button>
+      </div>
+    </div>
+    <div class="sub-row">
+      <span id="eventsub-status">EventSub: 確認中</span>
+      <span id="perm-status"></span>
+    </div>
+  </section>
+
+  <div id="mode-banner" class="banner" role="status" hidden></div>
+  <div id="error-banner" class="banner" role="alert" hidden></div>
+
+  <section class="panel-card">
+    <h2>コメント設定</h2>
+    <div class="settings-grid">
+      <label class="full-span">フォールバック用テンプレート（{name} {login} {url} {viewers} / 最大200文字）
+        <input id="setting-template" type="text" value="{name} raided my channel! Please check their channel: {url}" autocomplete="off">
+      </label>
+      <label>Groq AI 紹介文生成
+        <select id="setting-use-ai">
+          <option value="true">使う（直近ゲーム・自己紹介を反映）</option>
+          <option value="false">使わない（テンプレート固定）</option>
+        </select>
+      </label>
+      <label>最小視聴者数
+        <input id="setting-min-viewers" type="number" min="0" max="10000" step="1" value="1">
+      </label>
+      <label>同一チャンネル再反応の待機(秒)
+        <input id="setting-cooldown" type="number" min="0" max="600" step="1" value="10">
+      </label>
+      <button id="save-settings-btn" type="button" class="primary">設定を保存</button>
+    </div>
+  </section>
+
+  <section class="panel-card">
+    <h2>テスト送信（ドライラン）</h2>
+    <div class="toolbar-row">
+      <input id="test-login" type="text" class="grow" value="example_raider" placeholder="レイド元チャンネルID (例: example_raider)" autocomplete="off">
+      <input id="test-viewers" type="number" min="0" max="10000" step="1" value="12">
+      <button id="test-btn" type="button">テスト実行</button>
+    </div>
+    <div id="test-result" class="preview-result" aria-live="polite"></div>
+  </section>
+
+  <section class="panel-card">
+    <h2>受信・送信履歴</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>時刻</th>
+            <th>レイド元</th>
+            <th>人数</th>
+            <th>結果</th>
+            <th>内容 / 理由</th>
+          </tr>
+        </thead>
+        <tbody id="logs-tbody">
+          <tr><td colspan="5" class="empty-cell">履歴はまだありません</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <script src="panel.js"></script>
+</body>
+</html>

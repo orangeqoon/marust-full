@@ -7,7 +7,7 @@
     "回線",
     "見張り"
   ],
-  "version": "0.1.0",
+  "version": "0.1.6",
   "tier": "advanced",
   "kind": "integration",
   "runtime": "inproc",
@@ -51,8 +51,9 @@
         "title": "回線の見張り",
         "desc": "配信中、OBS が落としたフレームや再接続を見て、回線の状態を出します。",
         "order": 800,
+        "in": "tools",
         "min": "advanced",
-        "orDev": true
+        "orDev": false
       }
     }
   ],

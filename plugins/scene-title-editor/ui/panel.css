@@ -1,0 +1,18 @@
+:root { color-scheme: dark; font-family: "Segoe UI", sans-serif; background: var(--bg, #141820); color: var(--text, #e7ecf5); }
+body { margin: 16px; }
+h1 { margin: 0 0 12px; font-size: 18px; font-weight: 600; }
+button { font: inherit; color: inherit; background: var(--input-bg, #0d1118); border: 1px solid var(--line, #2a3140); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+button.primary { background: #2c5fd6; border-color: #3b70ea; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent, #7aa2ff); outline-offset: 2px; }
+.hint { color: var(--muted, #9aa6bd); min-height: 1.2em; margin: 6px 0; }
+.actions { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+.table-wrap { overflow-x: auto; }
+.map-table { width: 100%; border-collapse: collapse; }
+.map-table th, .map-table td { border: 1px solid var(--line, #2a3140); padding: 8px; vertical-align: middle; text-align: left; }
+.map-table th { background: var(--panel, #1a2130); font-size: 12px; color: var(--muted, #9aa6bd); font-weight: 600; }
+.map-table input {
+  font: inherit; color: inherit; background: var(--input-bg, #0d1118);
+  border: 1px solid var(--line, #2a3140); border-radius: 6px; padding: 6px 8px; width: 100%; box-sizing: border-box;
+}
+.map-table .del-btn { white-space: nowrap; }

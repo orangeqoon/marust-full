@@ -14,7 +14,36 @@ var suggestions = document.getElementById('category-suggestions');
 var phaseBadgeEl = document.getElementById('phase-badge');
 var phaseSummaryEl = document.getElementById('phase-summary');
 var siteCardsEl = document.getElementById('site-cards');
+var siteRulesListEl = document.getElementById('site-rules-list');
+var siteRulesBadgeEl = document.getElementById('site-rules-badge');
+var siteRulesStatusEl = document.getElementById('site-rules-status');
+var previewSiteTitlesBtn = document.getElementById('preview-site-titles');
+var resetSiteRulesBtn = document.getElementById('reset-site-rules');
 var devMode = false;
+var panelActive = true;
+
+var LANG_MODE_OPTIONS = [
+  { value: 'inherit', label: '標準のまま（入力値 / 音声は日:英）', short: '' },
+  { value: 'ja-ko', label: '日 : 韓国語（英語を韓国語に置換）', short: '日:韓' },
+  { value: 'ja-ru', label: '日 : ロシア語（英語をロシア語に置換）', short: '日:露' },
+  { value: 'ja-en', label: '日 : 英語（手動入力にも英語付与）', short: '日:英' },
+  { value: 'ja-en-ko', label: '日 : 英 : 韓国語（英語＋韓国語）', short: '日:英:韓' },
+  { value: 'ja-en-ru', label: '日 : 英 : ロシア語（英語＋ロシア語）', short: '日:英:露' },
+  { value: 'ko', label: '韓国語のみ', short: '韓のみ' },
+  { value: 'ru', label: 'ロシア語のみ', short: '露のみ' },
+  { value: 'en', label: '英語のみ', short: '英のみ' },
+  { value: 'ja', label: '日本語のみ（英語除去）', short: '日のみ' }
+];
+var LANG_MODE_SHORT = {};
+LANG_MODE_OPTIONS.forEach(function (o) { LANG_MODE_SHORT[o.value] = o.short; });
+
+var currentSiteRules = {
+  soop: { langMode: 'ja-ko', template: '' },
+  vk: { langMode: 'ja-ru', template: '' }
+};
+var previewTitlesMap = {};
+var siteRuleSaveTimer = null;
+var previewBusy = false;
 
 var SITE_LABELS = {
   youtube: 'YouTube',
@@ -26,15 +55,22 @@ var SITE_LABELS = {
   soop: 'SOOP',
   kukulu: 'KukuluLive',
   picarto: 'Picarto',
-  rumble: 'Rumble'
+  rumble: 'Rumble',
+  vk: 'VK Live'
 };
-var SITE_ORDER = ['youtube', 'twitch', 'kick', 'twitcasting', 'niconico', 'fc2', 'soop', 'kukulu', 'picarto', 'rumble'];
+var SITE_ORDER = ['youtube', 'twitch', 'kick', 'twitcasting', 'niconico', 'fc2', 'soop', 'kukulu', 'picarto', 'rumble', 'vk'];
 var SITE_DASHBOARDS = {
   fc2: { url: 'https://live.fc2.com/', label: '🌐 FC2 Liveを開く', title: 'FC2 Live管理画面を開くと丸スト拡張機能がCookieを自動転送します' },
   kick: { url: 'https://kick.com/dashboard/stream', label: '🌐 Kick管理画面', title: 'Kickの配信管理画面を開きます' },
   youtube: { url: 'https://studio.youtube.com/channel/mine/livestreaming', label: '🌐 YouTube Studio', title: 'YouTubeライブ管理画面を開きます' },
   twitch: { url: 'https://dashboard.twitch.tv/stream-manager', label: '🌐 Twitch管理', title: 'Twitch配信マネージャーを開きます' },
-  niconico: { url: 'https://live.nicovideo.jp/', label: '🌐 ニコ生を開く', title: 'ニコニコ生放送を開きます' }
+  niconico: { url: 'https://live.nicovideo.jp/', label: '🌐 ニコ生を開く', title: 'ニコニコ生放送を開きます' },
+  soop: { url: 'https://dashboard.sooplive.com/', label: '🌐 SOOP管理画面を開く', title: 'SOOP配信管理画面を開いてログインし、題名を一度保存すると丸スト拡張機能が同期します' },
+  picarto: { url: 'https://api.picarto.tv/', label: '🌐 Picarto認証を開く', title: 'Picarto APIページ（Authorize → GET /user のトークン取得）を開き、「サイト」またはPicartoパネルに保存します' },
+  twitcasting: { url: 'https://twitcasting.tv/', label: '🌐 ツイキャスを開く', title: 'ツイキャスを開いてログインすると丸スト拡張機能がCookieを自動転送します' },
+  kukulu: { url: 'https://kukulu.erinn.biz/', label: '🌐 KukuluLiveを開く', title: 'KukuluLiveを開いてログイン状態を確認します' },
+  rumble: { url: 'https://rumble.com/account/livestream', label: '🌐 Rumble管理画面', title: 'Rumble配信管理画面を開きます' },
+  vk: { url: 'https://live.vkvideo.ru/', label: '🌐 VK Liveを開く', title: 'VK Liveを開いてログインすると丸スト拡張機能がCookieを自動転送します' }
 };
 
 var lastHubPlugins = [];
@@ -81,13 +117,53 @@ function needDetail(need, how) {
   return h ? n + '（' + h + '）' : n;
 }
 
+function addKickRelink(container) {
+  var button = el('button', 'card-action-btn', 'Kickを結び直す');
+  var status = el('span', 'hint', '');
+  button.type = 'button';
+  button.disabled = window.marust.can().write !== true;
+  button.addEventListener('click', function () {
+    if (button.disabled) return;
+    button.disabled = true;
+    status.textContent = 'ブラウザでKickの認証を進めてください。';
+    window.marust.relay('auth.reauth', { site: 'kick' }).then(function (r) {
+      status.textContent = r && r.ok ? '結び直しが完了しました。題名を確認して再送してください。' : '結び直しに失敗しました。金庫のKickログイン設定を確認してください。';
+    }).catch(function () { status.textContent = '結び直しに失敗しました。'; }).finally(function () { button.disabled = window.marust.can().write !== true; });
+  });
+  container.appendChild(button);
+  container.appendChild(status);
+}
+
+function addYouTubeRelink(container) {
+  var button = el('button', 'card-action-btn', 'YouTubeをつなぎ直す');
+  var status = el('span', 'hint', '');
+  status.setAttribute('aria-live', 'polite');
+  button.type = 'button';
+  button.disabled = window.marust.can().write !== true;
+  button.addEventListener('click', function () {
+    if (button.disabled) return;
+    button.disabled = true;
+    status.textContent = 'ブラウザでGoogleの認証を進めてください。';
+    window.marust.relay('auth.reauth', { site: 'youtube' }).then(function (r) {
+      status.textContent = r && r.ok ? 'つなぎ直しが完了しました。題名を確認して再送してください。' : 'つなぎ直しに失敗しました。金庫のYouTubeログイン設定を確認してください。';
+    }).catch(function () { status.textContent = 'つなぎ直しに失敗しました。'; }).finally(function () { button.disabled = window.marust.can().write !== true; });
+  });
+  container.appendChild(button);
+  container.appendChild(status);
+}
+
 function humanizeMessage(result, message, configured, mode, need, how) {
   if (mode === 'legacy' || message === 'legacy-mode') return { label: '送信オフ', detail: '「題名を送る」がオフです', tone: 'card-off' };
+  if (mode === 'shadow' || message === 'dry-run') return { label: '試験送信', detail: 'サイトには送信していません', tone: 'card-warn' };
+  if (result === 'unverified') return { label: '反映を確認してください', detail: message === 'category-not-updated' ? '題名は送信しました。カテゴリは更新できませんでした' : '送信しましたが、サイト側の反映は未確認です', tone: 'card-warn' };
   if (result === 'ok') return { label: '反映完了', detail: '題名・カテゴリを更新しました', tone: 'card-ok' };
   if (message === 'not-configured' || message === 'not-configured-timeout' || configured === false) {
     return { label: '未設定・要ログイン', detail: needDetail(need, how) || '鍵とログインで設定が必要です', tone: 'card-warn' };
   }
   if (message === 'live-not-confirmed') return { label: '確認待ち', detail: '送信確認待ちです', tone: 'card-warn' };
+  if (message === 'title-not-reflected') return { label: '題名が未反映', detail: '送信後に確認しましたが、サイトの題名が変わっていません', tone: 'card-error' };
+  if (message === 'category-not-reflected') return { label: 'カテゴリ未反映', detail: '送信後に確認しましたが、カテゴリが変わっていません', tone: 'card-error' };
+  if (message === 'category-not-found') return { label: 'カテゴリ未反映', detail: 'カテゴリが見つからず、送信していません', tone: 'card-warn' };
   if (message === 'needs-title' || message === 'needs-title-or-category') return { label: '入力待ち', detail: '題名を入力してください', tone: 'card-warn' };
   if (result === 'error') {
     var detail = message === 'unauthorized' || message === 'login-expired'
@@ -155,13 +231,24 @@ function updateLiveDisplay(phaseOverride) {
 
       var card = el('div', 'site-card' + (info.tone ? ' ' + info.tone : ''));
       var top = el('div', 'site-card-top');
-      top.appendChild(el('span', 'site-card-name', SITE_LABELS[site] || site));
+      var nameWrap = el('span', 'site-card-name-wrap');
+      nameWrap.appendChild(el('span', 'site-card-name', SITE_LABELS[site] || site));
+      var rule = currentSiteRules[site] || { langMode: 'inherit', template: '' };
+      var shortBadge = LANG_MODE_SHORT[rule.langMode] || (rule.template ? '書式' : '');
+      if (shortBadge) nameWrap.appendChild(el('span', 'site-card-lang', shortBadge));
+      top.appendChild(nameWrap);
       top.appendChild(el('span', 'site-card-state', info.label));
       card.appendChild(top);
       card.appendChild(el('div', 'site-card-detail', info.detail));
+      var sentSiteTitle = lastTitleState && lastTitleState.siteTitles && lastTitleState.siteTitles[site];
+      if (sentSiteTitle && (shortBadge || (lastTitleState.lastTitle && sentSiteTitle !== lastTitleState.lastTitle))) {
+        card.appendChild(el('div', 'site-card-sent-title', '送信題名: ' + sentSiteTitle));
+      }
 
       if (mode !== 'legacy' && (info.tone === 'card-error' || info.tone === 'card-warn')) {
         var actions = el('div', 'card-actions');
+        if (site === 'youtube' && (info.tone === 'card-error' || configured === false || (r && r.message === 'not-configured'))) addYouTubeRelink(actions);
+        if (site === 'kick' && (configured === false || (r && ['not-configured', 'no-credentials', 'unauthorized', 'login-expired', 'refresh-failed', 'refresh-unavailable'].indexOf(r.message) !== -1))) addKickRelink(actions);
         var dash = SITE_DASHBOARDS[site];
         if (dash) {
           var dashA = el('a', 'card-action-btn external', dash.label);
@@ -208,7 +295,7 @@ function updateLiveDisplay(phaseOverride) {
     if (phase === 'sending') {
       phaseSummaryEl.textContent = '現在、有効な配信サイトへ題名とカテゴリを一斉送信しています…';
     } else if (lastTitleState && lastTitleState.lastTitle) {
-      phaseSummaryEl.textContent = '直近の反映: 「' + lastTitleState.lastTitle + '」' + (lastTitleState.lastCategory ? ' / カテゴリ: ' + lastTitleState.lastCategory : '') + '（ホーム・タイマーと同期中）';
+      phaseSummaryEl.textContent = '直近の送信: 「' + lastTitleState.lastTitle + '」' + (lastTitleState.lastCategory ? ' / カテゴリ: ' + lastTitleState.lastCategory : '') + '（ホーム・タイマーと同期中）';
     } else {
       phaseSummaryEl.textContent = 'ホーム・題名パネル・タイマーのすべてがこのタイトル変更プラグインの状態を同期しています。';
     }
@@ -487,6 +574,167 @@ function armButton() {
   sendButton.textContent = sending ? '送信中…' : '全部のサイトに反映';
 }
 
+function setSiteRulesStatus(text) {
+  if (siteRulesStatusEl) siteRulesStatusEl.textContent = text || '';
+}
+
+function updateSiteRulesBadge() {
+  if (!siteRulesBadgeEl) return;
+  var customParts = [];
+  SITE_ORDER.forEach(function (site) {
+    var rule = currentSiteRules[site];
+    if (!rule) return;
+    var short = LANG_MODE_SHORT[rule.langMode] || '';
+    if (short || rule.template) {
+      customParts.push((SITE_LABELS[site] || site) + ':' + (short || '書式'));
+    }
+  });
+  siteRulesBadgeEl.textContent = customParts.length ? customParts.join(' / ') : '全サイト標準';
+}
+
+function renderSiteRulesEditor() {
+  if (!siteRulesListEl) return;
+  clear(siteRulesListEl);
+  var writable = window.marust.can().write === true;
+  if (resetSiteRulesBtn) resetSiteRulesBtn.disabled = !writable;
+
+  SITE_ORDER.forEach(function (site) {
+    var rule = currentSiteRules[site] || { langMode: 'inherit', template: '' };
+    var isCustom = rule.langMode !== 'inherit' || Boolean(rule.template);
+    var row = el('div', 'site-rule-row' + (isCustom ? ' is-custom' : ''));
+
+    row.appendChild(el('span', 'site-rule-name', SITE_LABELS[site] || site));
+
+    var select = el('select', 'site-rule-select');
+    select.setAttribute('aria-label', (SITE_LABELS[site] || site) + ' の翻訳モード');
+    LANG_MODE_OPTIONS.forEach(function (opt) {
+      var o = document.createElement('option');
+      o.value = opt.value;
+      o.textContent = opt.label;
+      select.appendChild(o);
+    });
+    select.value = LANG_MODE_SHORT[rule.langMode] !== undefined ? rule.langMode : 'inherit';
+    select.disabled = !writable;
+
+    var tplInput = el('input', 'site-rule-tpl');
+    tplInput.type = 'text';
+    tplInput.maxLength = 160;
+    tplInput.placeholder = '任意書式 (例: {title} / {ja} | {ko})';
+    tplInput.setAttribute('aria-label', (SITE_LABELS[site] || site) + ' のカスタム書式');
+    tplInput.value = rule.template || '';
+    tplInput.disabled = !writable;
+
+    var previewText = previewTitlesMap[site]
+      ? ('プレビュー: ' + previewTitlesMap[site])
+      : (isCustom ? ((LANG_MODE_SHORT[rule.langMode] || 'カスタム') + (rule.template ? ' + 書式' : '')) : '標準のまま');
+    var previewEl = el('span', 'site-rule-preview', previewText);
+
+    function applyLocalChange(immediate) {
+      currentSiteRules[site] = {
+        langMode: select.value,
+        template: tplInput.value.trim()
+      };
+      var nowCustom = currentSiteRules[site].langMode !== 'inherit' || Boolean(currentSiteRules[site].template);
+      row.classList.toggle('is-custom', nowCustom);
+      updateSiteRulesBadge();
+      updateLiveDisplay();
+      scheduleSaveSiteRules(immediate ? 0 : 350);
+    }
+
+    select.addEventListener('change', function () { applyLocalChange(true); });
+    tplInput.addEventListener('input', function () { applyLocalChange(false); });
+    tplInput.addEventListener('change', function () { applyLocalChange(true); });
+
+    row.appendChild(select);
+    row.appendChild(tplInput);
+    row.appendChild(previewEl);
+    siteRulesListEl.appendChild(row);
+  });
+
+  updateSiteRulesBadge();
+}
+
+function scheduleSaveSiteRules(delayMs) {
+  if (siteRuleSaveTimer) clearTimeout(siteRuleSaveTimer);
+  setSiteRulesStatus('保存中…');
+  siteRuleSaveTimer = setTimeout(function () {
+    if (window.marust.can().write !== true) {
+      setSiteRulesStatus('読み取り専用のため保存できません');
+      return;
+    }
+    window.marust.call('plugin.bulk-title.saveSiteRules', { sites: currentSiteRules }).then(function (res) {
+      if (res && res.ok === true && res.sites) {
+        currentSiteRules = res.sites;
+        setSiteRulesStatus('保存しました');
+        updateSiteRulesBadge();
+        updateLiveDisplay();
+      } else {
+        setSiteRulesStatus('保存に失敗しました' + (res && res.error ? ' (' + res.error + ')' : ''));
+      }
+    }).catch(function () {
+      setSiteRulesStatus('保存に失敗しました');
+    });
+  }, delayMs || 0);
+}
+
+function loadSiteRules() {
+  window.marust.call('plugin.bulk-title.getSiteRules', {}).then(function (res) {
+    if (res && res.ok === true && res.sites) {
+      currentSiteRules = res.sites;
+      renderSiteRulesEditor();
+      updateLiveDisplay();
+    }
+  }).catch(function () {});
+}
+
+if (previewSiteTitlesBtn) {
+  previewSiteTitlesBtn.addEventListener('click', function () {
+    if (previewBusy) return;
+    var sample = (titleInput.value || '').trim() || 'まったり落書き : Relaxed Doodling';
+    previewBusy = true;
+    previewSiteTitlesBtn.disabled = true;
+    setSiteRulesStatus('翻訳プレビュー取得中…');
+    window.marust.call('plugin.bulk-title.previewSiteTitles', {
+      title: sample,
+      rules: currentSiteRules,
+      translate: true
+    }).then(function (res) {
+      if (res && res.ok === true && res.titles) {
+        previewTitlesMap = res.titles;
+        renderSiteRulesEditor();
+        setSiteRulesStatus(res.translateError ? ('一部フォールバック: ' + res.translateError) : ('プレビュー更新: 「' + sample + '」'));
+      } else {
+        setSiteRulesStatus('プレビュー取得に失敗しました');
+      }
+    }).catch(function () {
+      setSiteRulesStatus('プレビュー取得に失敗しました');
+    }).then(function () {
+      previewBusy = false;
+      previewSiteTitlesBtn.disabled = false;
+    });
+  });
+}
+
+if (resetSiteRulesBtn) {
+  resetSiteRulesBtn.addEventListener('click', function () {
+    if (window.marust.can().write !== true) return;
+    setSiteRulesStatus('初期設定に戻しています…');
+    window.marust.call('plugin.bulk-title.saveSiteRules', { reset: true }).then(function (res) {
+      if (res && res.ok === true && res.sites) {
+        currentSiteRules = res.sites;
+        previewTitlesMap = {};
+        renderSiteRulesEditor();
+        updateLiveDisplay();
+        setSiteRulesStatus('初期設定（SOOP=日:韓 / VK=日:露）に戻しました');
+      } else {
+        setSiteRulesStatus('初期化に失敗しました');
+      }
+    }).catch(function () {
+      setSiteRulesStatus('初期化に失敗しました');
+    });
+  });
+}
+
 function refresh() {
   window.marust.call('hub.getState', {}).then(function (state) {
     if (!state || state.ok === false) return;
@@ -502,6 +750,7 @@ function refresh() {
 
 if (typeof window.marust.onEvent === 'function') {
   window.marust.onEvent('stream.metadata.changed', function (payload) {
+    if (!panelActive) return;
     if (payload && typeof payload.title === 'string' && document.activeElement !== titleInput) {
       titleInput.value = payload.title;
       if (favTitle && favTitle.paintStar) favTitle.paintStar();
@@ -517,12 +766,20 @@ if (typeof window.marust.onEvent === 'function') {
 }
 
 sendButton.addEventListener('click', sendNow);
-window.marust.onPerm(armButton);
+window.marust.onPerm(function () { armButton(); renderSiteRulesEditor(); });
 var favTitle = attachFavorites(titleInput, 'title');
 var favCategory = attachFavorites(categoryInput, 'category');
 armButton();
+renderSiteRulesEditor();
+loadSiteRules();
 refresh();
 refreshCategorySites();
+window.addEventListener('message', function (event) {
+  var msg = event && event.data;
+  if (!msg || msg.type !== 'marust:panel-activity') return;
+  panelActive = msg.active !== false;
+  if (panelActive) { refresh(); refreshCategorySites(); }
+});
 // 表示中の更新は 15 秒以上あける（画面から定期的に呼ぶ API の決まり）
-setInterval(refresh, 15000);
-setInterval(refreshCategorySites, 30000);
+setInterval(function () { if (panelActive) refresh(); }, 15000);
+setInterval(function () { if (panelActive) refreshCategorySites(); }, 30000);

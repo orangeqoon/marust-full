@@ -530,9 +530,10 @@ async function main() {
     assert.ok(block.indexOf('innerHTML') === -1);
     assert.ok(block.indexOf('insertAdjacentHTML') === -1);
     assert.ok(block.indexOf('document.write') === -1);
-    assert.ok(src.indexOf("oneButton.textContent = 'わんコメをつなぐ'") !== -1);
-    assert.ok(src.indexOf("kind: 'native'") !== -1);
-    assert.ok(src.indexOf("permissions: ['read', 'chat-write']") !== -1);
+    const connectUi = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'chat-inlet', 'ui', 'panel.js'), 'utf8');
+    assert.ok(src.indexOf('clients.connectOnecomme') === -1, 'standard shell has no special kernel connection API');
+    assert.ok(connectUi.includes("kind:'native'"));
+    assert.ok(connectUi.includes("permissions:['read','chat-write']"));
 
     const doc = fakeDocument();
     const root = doc.createElement('div');

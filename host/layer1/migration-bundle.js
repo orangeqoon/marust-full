@@ -179,13 +179,16 @@ function createMigrationBundle(options) {
       const dir = exportsDir();
       fs.mkdirSync(dir, { recursive: true });
       const filename = 'marust-migration-' + stamp(date) + '.marustbundle';
-      fs.writeFileSync(path.join(dir, filename), JSON.stringify(envelope) + '\n', 'utf8');
-      return {
+      const serialized = JSON.stringify(envelope) + '\n';
+      fs.writeFileSync(path.join(dir, filename), serialized, 'utf8');
+      const out = {
         ok: true,
         filename: filename,
         dir: dir,
         counts: { secrets: Object.keys(secretValues).length, files: Object.keys(files).length }
       };
+      if (params && params.includeBundle === true) out.bundle = serialized;
+      return out;
     } catch (_) {
       return fail('failed');
     }

@@ -113,6 +113,7 @@ function createSiteTwitch(deps) {
   let lastOk = null;
   let lastAt = '';
   let lastError = '';
+  let lastCategory = '';
 
   function nowDate() {
     try {
@@ -419,7 +420,7 @@ function createSiteTwitch(deps) {
         let gameId = '';
         if (category) gameId = await searchGame(category);
         const payload = {};
-        if (typeof input.title === 'string') payload.title = title;
+        if (title.trim()) payload.title = title;
         if (gameId) payload.game_id = gameId;
         if (Object.keys(payload).length === 0) {
           log('info', 'update ok');
@@ -458,7 +459,10 @@ function createSiteTwitch(deps) {
           const json = parseJson(await readText(channelRes));
           const row = json && Array.isArray(json.data) ? json.data[0] : null;
           if (row && typeof row.title === 'string') title = row.title;
-          if (row && typeof row.game_name === 'string') category = row.game_name;
+          if (row && typeof row.game_name === 'string') {
+          category = row.game_name;
+          if (category) lastCategory = category;
+        }
         }
         const streamRes = await call(streamUrl(id), function (token) {
           return { method: 'GET', headers: headersFor(token) };
@@ -495,7 +499,7 @@ function createSiteTwitch(deps) {
     } catch (err) {
       flag = false;
     }
-    return {
+    const out = {
       ok: true,
       configured: flag === true,
       mode: modeOf(box),
@@ -503,6 +507,8 @@ function createSiteTwitch(deps) {
       lastAt: lastAt,
       lastError: lastError
     };
+    if (lastCategory) out.category = lastCategory;
+    return out;
   }
 
   function load(passed) {

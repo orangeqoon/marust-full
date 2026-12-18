@@ -6,6 +6,7 @@
  */
 
 const { destinationIdRule, idRule } = require('../rules');
+const { createStreamKeyVault } = require('../../stream-key-vault');
 
 const specs = {
   'engine.status': {
@@ -95,13 +96,40 @@ const specs = {
 
 function runs(S) {
   const { engine, registry, src } = S;
+  const keyVault = createStreamKeyVault(src && src.secrets);
+
+  function destinationIdForTarget(targetId) {
+    if (!src || !src.store || typeof src.store.snapshot !== 'function') return '';
+    try {
+      const snap = src.store.snapshot();
+      const rows = snap && Array.isArray(snap.destinations) ? snap.destinations : [];
+      const found = rows.find(function (d) { return d && d.engine && String(d.engine.targetId) === String(targetId); });
+      return found && found.id ? String(found.id) : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   return {
     'engine.status': function () { return engine().status(); },
-    'engine.listTargets': function () { return engine().listTargets(); },
+    'engine.listTargets': function () {
+      const list = engine().listTargets();
+      if (!Array.isArray(list)) return list;
+      return list.map(function (t) {
+        if (!t || t.main === true || t.id === 'main') return t;
+        const meta = keyVault.getMeta({ destinationId: t.destinationId, targetId: t.id });
+        const next = Object.assign({}, t);
+        if (meta.inVault) {
+          next.keyInVault = true;
+          if (!next.keyTail && meta.keyTail) next.keyTail = meta.keyTail;
+        }
+        return next;
+      });
+    },
     'engine.start': function (params) { return engine().start(params.id); },
     'engine.stop': function (params) { return engine().stop(params.id); },
     'engine.setEnabled': function (params) { return engine().setEnabled(params.id, params.enabled); },
-    'engine.setKey': function (params) {
+    'engine.setKey': async function (params) {
       // L8g: プラグインにも開けたので、送信中（接続中・再接続中を含む）の配信先のキーは書き換えない。メイン出力は核が main-output で断る
       const cur = engine();
       const rows = cur && typeof cur.listTargets === 'function' ? cur.listTargets() : null;
@@ -111,11 +139,41 @@ function runs(S) {
       }
       const settings = { key: String(params.key).trim() };
       if (params.server != null) settings.server = String(params.server).trim();
-      return engine().setKey(params.id, settings, { restartIfActive: false });
+      const res = await cur.setKey(params.id, settings, { restartIfActive: false });
+      if (res && res.ok === true) {
+        keyVault.save({
+          destinationId: destinationIdForTarget(params.id),
+          targetId: params.id,
+          server: settings.server || '',
+          key: settings.key
+        });
+      }
+      return res;
     },
-    'engine.create': function (params) { return engine().create(params); },
+    'engine.create': async function (params) {
+      const res = await engine().create(params);
+      if (res && res.ok !== false && res.id != null) {
+        keyVault.save({ targetId: String(res.id), server: params.server, key: params.key });
+      }
+      return res;
+    },
     'engine.remove': function (params) { return engine().remove(params.id); },
-    'engine.link': function (params) { return engine().linkDestination(params); },
+    'engine.link': function (params) {
+      const cur = engine();
+      const res = cur.linkDestination(params);
+      if (res && res.ok !== false) {
+        keyVault.linkTargetToDestination({ destinationId: params.destinationId, targetId: params.targetId });
+        try {
+          if (src && src.store && typeof src.store.putDestination === 'function' && typeof cur.listTargets === 'function') {
+            const found = cur.listTargets().find(function (t) { return t && String(t.id) === String(params.targetId); });
+            if (found && typeof found.enabled === 'boolean') {
+              src.store.putDestination({ id: params.destinationId, enabled: found.enabled });
+            }
+          }
+        } catch (_) {}
+      }
+      return res;
+    },
     'engine.unlink': function (params) { return engine().unlinkDestination(params.destinationId); },
     'engine.emergencyStop': function (params) {
       if (src && src.broadcast && typeof src.broadcast.stopAll === 'function') {

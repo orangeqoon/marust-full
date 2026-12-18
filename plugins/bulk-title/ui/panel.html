@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
+  <script src="panel-state.js"></script>
   <meta charset="utf-8">
   <title>題名とカテゴリ</title>
   <link rel="stylesheet" href="panel.css">
@@ -18,6 +19,21 @@
     <button id="send" type="button" class="primary">全部のサイトに反映</button>
   </div>
   <div id="site-cards" class="site-cards" aria-live="polite"></div>
+  <details id="site-custom-section" class="site-custom-section">
+    <summary class="site-custom-summary">
+      <span>サイトごとのタイトルカスタマイズ（翻訳・書式）</span>
+      <span id="site-rules-badge" class="site-rules-badge">読込中…</span>
+    </summary>
+    <div class="site-custom-body">
+      <div class="site-custom-toolbar">
+        <button id="preview-site-titles" type="button" class="card-action-btn">現在の題名で翻訳プレビュー</button>
+        <button id="reset-site-rules" type="button" class="card-action-btn">初期設定に戻す（SOOP=日:韓 / VK=日:露）</button>
+        <span id="site-rules-status" class="hint" aria-live="polite"></span>
+      </div>
+      <p class="hint site-custom-help">テンプレート変数: <code>{title}</code>（選択モードの結果） / <code>{ja}</code> / <code>{en}</code> / <code>{ko}</code> / <code>{ru}</code>。空欄なら選択モードそのまま。</p>
+      <div id="site-rules-list" class="site-rules-list"></div>
+    </div>
+  </details>
   <p class="hint" id="obs-status">OBS: 未接続</p>
   <div id="results" aria-live="polite"><p class="empty">まだ送信していません。</p></div>
   <script src="bridge.js"></script>

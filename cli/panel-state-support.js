@@ -1,0 +1,11 @@
+'use strict';
+const fs=require('fs'),path=require('path');
+const {inventory}=require('./panel-inventory');
+const clientPath=path.join(__dirname,'templates/panel-state.js');
+function addScript(html){if(/<script\b[^>]*\bsrc=["']panel-state\.js["']/.test(html))return html;const tag='<script src="panel-state.js"></script>';return /<head[^>]*>/i.test(html)?html.replace(/<head[^>]*>/i,match=>match+'\n  '+tag):tag+'\n'+html;}
+function withPanelState(files){const source=fs.readFileSync(clientPath,'utf8');const result=files.map(([rel,text])=>[rel,rel.endsWith('.html')?addScript(text):text]);for(const [rel]of files){if(!rel.endsWith('.html'))continue;const support=path.posix.join(path.posix.dirname(rel),'panel-state.js');if(!result.some(r=>r[0]===support))result.push([support,source]);}return result;}
+function check(root,install=false){const source=fs.readFileSync(clientPath,'utf8');const rows=inventory(root),failures=[],changed=new Set();const mirror=path.join(root,'plugins/ui-standard/support/panel-state.js');if(fs.existsSync(path.dirname(mirror))){if(install)fs.writeFileSync(mirror,source);else if(!fs.existsSync(mirror)||fs.readFileSync(mirror,'utf8')!==source)failures.push('ui-standard helper mirror');}for(const row of rows){const html=fs.readFileSync(row.html,'utf8');const supported=addScript(html);const file=path.join(path.dirname(row.html),'panel-state.js');if(install){if(html!==supported){fs.writeFileSync(row.html,supported);changed.add(row.manifest);}if(!fs.existsSync(file)||fs.readFileSync(file,'utf8')!==source){fs.writeFileSync(file,source);changed.add(row.manifest);}}else if(html!==supported||!fs.existsSync(file)||fs.readFileSync(file,'utf8')!==source)failures.push(row.plugin+':'+row.file);}
+if(install)for(const manifest of changed){if(manifest===path.join(root,'plugins/ui-standard/manifest.json'))continue;let text=fs.readFileSync(manifest,'utf8');text=text.replace(/("version"\s*:\s*")(\d+)\.(\d+)\.(\d+)(")/,(_,a,b,c,d,e)=>a+b+'.'+c+'.'+(+d+1)+e);fs.writeFileSync(manifest,text);}
+return {panels:rows.length,plugins:new Set(rows.map(r=>r.manifest)).size,failures};}
+module.exports={addScript,withPanelState,check};
+if(require.main===module){const result=check(path.resolve(__dirname,'..'),process.argv.includes('--install'));console.log(JSON.stringify(result));if(result.failures.length)process.exitCode=1;}

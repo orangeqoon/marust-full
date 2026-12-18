@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { createTimer } = require(path.join(__dirname, '..', '..', 'timer'));
 const { createRegistry } = require(M.at('host/layer1/plugin-registry'));
+const { createLifecycle } = require(M.at('host/layer1/registry/lifecycle'));
 
 const ROOT = M.root; // 丸スト本体
 const COMMUNITY = path.join(__dirname, '..', '..'); // みんなのプラグインの plugins/
@@ -112,7 +113,7 @@ async function main() {
 
   await test('manifest v2 declares controller, panel, overlay, actions', async () => {
     assert.strictEqual(manifest.id, 'timer');
-    assert.strictEqual(manifest.version, '1.0.0');
+    assert.match(manifest.version, /^1\.\d+\.\d+$/);
     assert.strictEqual(manifest.manifestVersion, 2);
     assert.strictEqual(manifest.runtime, 'inproc');
     assert.strictEqual(manifest.kind, 'ui');
@@ -127,13 +128,40 @@ async function main() {
       startPreset: 'write',
       stop: 'write',
       reset: 'write',
-      setTitle: 'write'
+      setTitle: 'write',
+      setGhostHud: 'write',
+      historyList: 'read',
+      historySummary: 'read',
+      historyCsv: 'read',
+      historySettings: 'read',
+      historySetSettings: 'write',
+      historyDelete: 'write',
+      historyArchives: 'read',
+      historyArchiveCsv: 'read',
+      historyRetry: 'write',
+      historyCalendarSettings: 'read',
+      historySetCalendarSettings: 'write'
     });
     assert.strictEqual(manifest.panels[0].name, 'clock');
     assert.strictEqual(manifest.panels[0].file, 'ui/clock.html');
+    assert.deepStrictEqual(manifest.panels[0].menu, {
+      key: 'timer',
+      title: 'タイマー',
+      desc: 'カウントダウン・カウントアップと配信時間を操作します。',
+      order: 60,
+      in: 'tools',
+      min: 'advanced',
+      orDev: false
+    });
+    assert.deepStrictEqual(manifest.panels[1].menu, {
+      key: 'timer-history', title: 'タイマー履歴', in: 'tools', order: 61, min: 'advanced', orDev: false
+    });
+    assert.deepStrictEqual(manifest.api.calls, [
+      'plugin.gcal.getRecords', 'plugin.gcal.retrySession', 'plugin.gcal.getSettings', 'plugin.gcal.setSettings', 'plugin.site-twitch.getStatus'
+    ]);
     assert.strictEqual(manifest.overlays[0].name, 'clock');
     assert.strictEqual(manifest.overlays[0].file, 'overlay/clock.html');
-    assert.deepStrictEqual(fields, ['display', 'remainingSec', 'elapsedSec', 'mode', 'state', 'title']);
+    assert.deepStrictEqual(fields, ['display', 'remainingSec', 'elapsedSec', 'mode', 'state', 'title', 'category']);
   });
 
   await test('live start and stop call sessions; legacy does not', async () => {
@@ -158,8 +186,8 @@ async function main() {
       assert.strictEqual(live.calls[1].op, 'end');
       assert.strictEqual(live.calls[1].argc, 0);
       const again = live.timer.actions.start({}, live.ctx);
-      assert.strictEqual(again.elapsedSec, 2);
-      assert.strictEqual(live.calls[2].input.plannedSec, 88);
+      assert.strictEqual(again.elapsedSec, 0);
+      assert.strictEqual(live.calls[2].input.plannedSec, 90);
       assert.strictEqual(live.calls[2].input.source, 'timer');
     } finally {
       rimraf(live.dir);
@@ -199,7 +227,7 @@ async function main() {
     }
   });
 
-  await test('countdown zero switches to countup with end then start', async () => {
+  await test('countdown zero switches to countup without ending the run', async () => {
     const bag = harness({ mode: 'live' });
     try {
       bag.timer.actions.setDuration({ seconds: 10 }, bag.ctx);
@@ -213,14 +241,11 @@ async function main() {
       assert.strictEqual(state.elapsedSec, 0);
       assert.strictEqual(state.display, '00:00:00');
       assert.strictEqual(state.title, '別');
-      assert.deepStrictEqual(bag.calls.map((row) => row.op), ['start', 'end', 'start']);
-      assert.strictEqual(bag.calls[2].input.plannedSec, 3600);
-      assert.strictEqual(bag.calls[2].input.source, 'timer');
-      assert.strictEqual(bag.calls[2].input.title, '元');
-      assert.strictEqual(bag.calls[2].input.category, 'cat');
+      assert.deepStrictEqual(bag.calls.map((row) => row.op), ['start']);
       const last = bag.overlays[bag.overlays.length - 1];
       assert.strictEqual(last.values.mode, 'countup');
-      assert.strictEqual(last.values.title, '元');
+      assert.strictEqual(last.values.title, '別');
+      assert.strictEqual(last.values.category, 'next');
       assert.strictEqual(last.values.state, 'running');
     } finally {
       rimraf(bag.dir);
@@ -236,33 +261,31 @@ async function main() {
       assert.strictEqual(state.running, true);
       assert.strictEqual(state.elapsedSec, 5);
       assert.strictEqual(state.display, '00:00:05');
-      assert.strictEqual(over.calls[2].input.plannedSec, 3600);
-      assert.strictEqual(over.calls[2].input.title, '飛び');
+      assert.deepStrictEqual(over.calls.map((row) => row.op), ['start']);
     } finally {
       rimraf(over.dir);
     }
   });
 
-  await test('start is refused while another session is active', async () => {
+  await test('start runs clock without touching an active foreign session', async () => {
     const foreign = harness({ mode: 'live', active: true });
     try {
-      const result = foreign.timer.actions.start({ title: 'だめ', category: '' }, foreign.ctx);
-      assert.strictEqual(result.ok, false);
-      assert.strictEqual(result.error, 'session-active');
+      const result = foreign.timer.actions.start({ title: '配信中タイマー', category: '' }, foreign.ctx);
+      assert.strictEqual(result.ok, true);
+      assert.strictEqual(result.running, true);
       assert.strictEqual(foreign.calls.length, 0);
-      const state = foreign.timer.actions.getState({}, foreign.ctx);
-      assert.strictEqual(state.running, false);
+      const stopped = foreign.timer.actions.stop({}, foreign.ctx);
+      assert.strictEqual(stopped.ok, true);
+      assert.strictEqual(stopped.running, false);
+      assert.strictEqual(foreign.calls.length, 0);
     } finally {
       rimraf(foreign.dir);
     }
 
-    let active = false;
     const race = harness({
       mode: 'live',
       view() {
-        return active
-          ? { active: true, title: 'other', state: 'running', elapsedMs: 1 }
-          : { active: false, title: '', state: 'none', elapsedMs: 0 };
+        return { active: false, title: '', state: 'none', elapsedMs: 0 };
       },
       onStart() {
         return { ok: false, reason: 'session-active' };
@@ -270,13 +293,27 @@ async function main() {
     });
     try {
       const result = race.timer.actions.start({}, race.ctx);
-      assert.strictEqual(result.ok, false);
-      assert.strictEqual(result.error, 'session-active');
+      assert.strictEqual(result.ok, true);
       assert.strictEqual(race.calls.length, 1);
       assert.strictEqual(race.calls[0].op, 'start');
-      assert.strictEqual(race.timer.actions.getState({}, race.ctx).running, false);
+      assert.strictEqual(race.timer.actions.getState({}, race.ctx).running, true);
     } finally {
       rimraf(race.dir);
+    }
+
+    const voice = harness({ mode: 'live', active: true });
+    try {
+      voice.timer.onEvent('plugin.dataChanged', {
+        topic: 'voice.command',
+        intent: 'set_timer',
+        params: { minutes: 150, autoStart: true }
+      }, { source: 'voice-inlet' });
+      const state = voice.timer.actions.getState({}, voice.ctx);
+      assert.strictEqual(state.running, true);
+      assert.strictEqual(state.durationSec, 9000);
+      assert.strictEqual(voice.calls.length, 0);
+    } finally {
+      rimraf(voice.dir);
     }
   });
 
@@ -322,6 +359,102 @@ async function main() {
     } finally {
       rimraf(capped.dir);
     }
+  });
+
+  await test('plugin reload preserves a running timer and its history row', async () => {
+    const dir = tempDir();
+    let nowMs = 1000000;
+    let active = false;
+    let ticks = null;
+    let starts = 0;
+    let ends = 0;
+    const ctx = {
+      id: 'timer', dataDir: dir, core: {}, logger() {}, mode() { return 'live'; },
+      sessions: {
+        view() { return active ? { active: true, title: '配信', state: 'running', elapsedMs: 0 } : { active: false, state: 'none' }; },
+        start() { starts += 1; active = true; return { ok: true, session: { id: 'session-reload' } }; },
+        end() { ends += 1; active = false; return { ok: true }; }
+      },
+      overlay: { publish() { return { ok: true }; } }
+    };
+    const make = () => createTimer({
+      now: () => nowMs,
+      setInterval(fn) { ticks = fn; return 1; },
+      clearInterval() { ticks = null; }
+    });
+    try {
+      const first = make();
+      first.load(ctx);
+      first.actions.setTitle({ title: '配信', category: '雑談' }, ctx);
+      first.actions.start({}, ctx);
+      nowMs += 15000;
+      // Run the actual host teardown contract, including its trailing stop.
+      const lifecycle = createLifecycle({
+        fn: { clearSubs() {}, dropActions() {} },
+        chatNow: () => ({}),
+        runner: async (instance, method, args) => instance[method](...args)
+      });
+      await lifecycle.teardown({ instance: first, ctx });
+      assert.ok(fs.existsSync(path.join(dir, 'runtime.json')));
+      assert.strictEqual(ends, 0, 'reload must not end the session');
+      nowMs += 2000;
+
+      const second = make();
+      second.load(ctx);
+      second.start(ctx);
+      const state = second.actions.getState({}, ctx);
+      assert.strictEqual(state.running, true);
+      assert.strictEqual(state.elapsedSec, 17);
+      assert.strictEqual(state.remainingSec, 283);
+      assert.strictEqual(state.title, '配信');
+      assert.strictEqual(state.category, '雑談');
+      assert.strictEqual(typeof ticks, 'function', 'restored timer must resume ticks');
+      nowMs += 1000;
+      ticks();
+      assert.strictEqual(second.actions.getState({}, ctx).elapsedSec, 18);
+      assert.strictEqual(starts, 1, 'reload must not start a duplicate session');
+      assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'history.json'), 'utf8')).rows[0].state, 'running');
+      second.destroy(ctx);
+      second.stop(ctx);
+      nowMs += 290000; // The countdown expires while the instance is replaced.
+      const third = make();
+      third.load(ctx);
+      third.start(ctx);
+      const crossed = third.actions.getState({}, ctx);
+      assert.strictEqual(crossed.running, true);
+      assert.strictEqual(crossed.mode, 'countup');
+      assert.strictEqual(crossed.elapsedSec, 8);
+      assert.strictEqual(starts, 1);
+      assert.strictEqual(ends, 0);
+      assert.strictEqual(JSON.parse(fs.readFileSync(path.join(dir, 'history.json'), 'utf8')).rows.length, 1);
+      third.actions.stop({}, ctx);
+      assert.strictEqual(ends, 1);
+      assert.ok(!fs.existsSync(path.join(dir, 'runtime.json')));
+      third.destroy(ctx);
+      third.stop(ctx);
+      const fourth = make();
+      fourth.load(ctx);
+      fourth.start(ctx);
+      assert.strictEqual(fourth.actions.getState({}, ctx).running, false, 'explicit stop must survive reload');
+    } finally {
+      rimraf(dir);
+    }
+  });
+
+  await test('failed reload snapshot ends the owned session instead of leaving it orphaned', async () => {
+    const h = harness();
+    try {
+      h.timer.actions.start({}, h.ctx);
+      h.time.advance(5000);
+      // Block atomic snapshot creation without touching any real user data.
+      fs.mkdirSync(path.join(h.dir, 'runtime.json.tmp'));
+      h.timer.destroy(h.ctx);
+      h.timer.stop(h.ctx);
+      assert.deepStrictEqual(h.calls.map((row) => row.op), ['start', 'end']);
+      assert.strictEqual(h.timer.actions.getState({}, h.ctx).running, false);
+      assert.strictEqual(h.time.delay(), null);
+      assert.strictEqual(JSON.parse(fs.readFileSync(path.join(h.dir, 'history.json'), 'utf8')).rows[0].state, 'interrupted');
+    } finally { rimraf(h.dir); }
   });
 
   await test('actions reject values outside the declared range', async () => {
@@ -504,7 +637,7 @@ async function main() {
         assert.strictEqual(typeof row.values.remainingSec, 'number');
         assert.strictEqual(typeof row.values.elapsedSec, 'number');
         assert.strictEqual(typeof row.values.title, 'string');
-        assert.ok(!Object.prototype.hasOwnProperty.call(row.values, 'category'));
+        assert.ok(Object.prototype.hasOwnProperty.call(row.values, 'category'));
         assert.ok(!Object.prototype.hasOwnProperty.call(row.values, 'durationSec'));
         assert.ok(!Object.prototype.hasOwnProperty.call(row.values, 'notice'));
       }
@@ -522,8 +655,13 @@ async function main() {
     assert.ok(html.includes(LEGACY_NOTICE));
     assert.ok(html.includes('clock.js'));
     assert.ok(html.includes('clock.css'));
+    assert.ok(html.includes('neon-compact.css'));
+    assert.ok(html.includes('calendar-reconnect'));
+    assert.ok(html.includes('recent-history'));
     assert.ok(!html.includes('<style'));
-    assert.strictEqual(html.match(/<script/g).length, 2);
+    assert.strictEqual(html.match(/<script/g).length, 5);
+    assert.ok(html.includes('<script src="panel-state.js"></script>'));
+    assert.ok(html.includes('<script src="label-picker.js"></script>'));
     assert.ok(html.includes('<script src="theme-apply.js"></script>'));
     assert.ok(html.includes('<script src="clock.js"></script>'));
     for (const name of ['getState', 'setMode', 'setDuration', 'start', 'stop', 'reset', 'setTitle']) {
@@ -531,6 +669,11 @@ async function main() {
     }
     assert.ok(js.includes("type: 'marust:call'") || js.includes('type: "marust:call"'));
     assert.ok(css.includes('color-scheme: light') || css.includes('color-scheme: dark'));
+    const neon = fs.readFileSync(path.join(COMMUNITY, 'timer', 'ui', 'neon-compact.css'), 'utf8');
+    assert.ok(neon.includes('body.neon-compact'));
+    assert.ok(neon.includes('text-shadow'));
+    assert.ok(neon.includes('#title'));
+    assert.ok(neon.includes('.recent-history'));
     assert.ok(overlay.includes('transparent'));
     assert.ok(overlay.includes('/overlay/timer/clock/events'));
     assert.ok(!src.includes('user_data.json'));
@@ -630,6 +773,107 @@ async function main() {
       assert.strictEqual(h.timer.actions.getState({}).pausedSec, 0);
     } finally {
       rimraf(h.dir);
+    }
+  });
+
+  await test('setTitle and stream.metadata.changed update overlay title/category while running', async () => {
+    const bag = harness({ mode: 'live' });
+    try {
+      bag.timer.actions.setDuration({ seconds: 600 }, bag.ctx);
+      bag.timer.actions.start({ title: '開始題名', category: 'Art' }, bag.ctx);
+      bag.timer.actions.setTitle({ title: '更新題名' }, bag.ctx);
+      let last = bag.overlays[bag.overlays.length - 1];
+      assert.strictEqual(last.values.title, '更新題名');
+      assert.strictEqual(last.values.category, 'Art');
+
+      bag.timer.onEvent('stream.metadata.changed', { title: '配信メタ題名', category: 'Just Chatting' }, {});
+      last = bag.overlays[bag.overlays.length - 1];
+      assert.strictEqual(last.values.title, '配信メタ題名');
+      assert.strictEqual(last.values.category, 'Just Chatting');
+      assert.strictEqual(bag.timer.actions.getState({}, bag.ctx).title, '配信メタ題名');
+    } finally {
+      rimraf(bag.dir);
+    }
+  });
+
+  await test('foreign active session emits independent timer.calendar events without touching session plugin', async () => {
+    const foreign = harness({ mode: 'live', active: true });
+    const published = [];
+    foreign.ctx.bus = {
+      publish(name, payload) {
+        published.push({ name, payload });
+        return 1;
+      }
+    };
+    try {
+      foreign.timer.actions.setDuration({ seconds: 600 }, foreign.ctx);
+      const started = foreign.timer.actions.start({ title: '配信中タイマー', category: 'Art' }, foreign.ctx);
+      assert.strictEqual(started.ok, true);
+      assert.strictEqual(started.running, true);
+      assert.strictEqual(foreign.calls.length, 0);
+
+      foreign.time.advance(5000);
+      foreign.timer.actions.setTitle({ title: '配信中タイトル更新' }, foreign.ctx);
+      foreign.time.advance(5000);
+      const stopped = foreign.timer.actions.stop({}, foreign.ctx);
+      assert.strictEqual(stopped.ok, true);
+      assert.strictEqual(stopped.running, false);
+      assert.strictEqual(foreign.calls.length, 0);
+
+      foreign.time.advance(10000);
+      foreign.timer.onEvent('plugin.dataChanged', {
+        topic: 'voice.command',
+        intent: 'resume_timer',
+        params: {}
+      }, { source: 'voice-inlet' });
+      assert.strictEqual(foreign.timer.actions.getState({}, foreign.ctx).running, true);
+      foreign.time.advance(2000);
+      foreign.timer.actions.stop({}, foreign.ctx);
+      assert.strictEqual(foreign.calls.length, 0);
+
+      const calEvents = published
+        .filter((item) => item.name === 'plugin.dataChanged' && item.payload && item.payload.topic === 'timer.calendar')
+        .map((item) => item.payload);
+      assert.deepStrictEqual(calEvents.map((ev) => ev.event), [
+        'session.started',
+        'session.retitled',
+        'session.ended',
+        'session.resumed',
+        'session.ended'
+      ]);
+      assert.ok(calEvents[0].id.startsWith('timer-'));
+      assert.strictEqual(calEvents[1].id, calEvents[0].id);
+      assert.strictEqual(calEvents[1].title, '配信中タイトル更新');
+      assert.strictEqual(calEvents[2].id, calEvents[0].id);
+      assert.ok(calEvents[3].id.startsWith('timer-'));
+      assert.strictEqual(calEvents[4].id, calEvents[3].id);
+
+      const rows = foreign.timer.actions.historyList({}, foreign.ctx).rows;
+      assert.strictEqual(rows.length, 2);
+      assert.ok(rows[0].sessionId.startsWith('timer-'));
+      assert.ok(rows[1].sessionId.startsWith('timer-'));
+    } finally {
+      rimraf(foreign.dir);
+    }
+
+    const owned = harness({ mode: 'live', active: false });
+    const ownedPublished = [];
+    owned.ctx.bus = {
+      publish(name, payload) {
+        ownedPublished.push({ name, payload });
+        return 1;
+      }
+    };
+    try {
+      owned.timer.actions.start({ title: '通常タイマー' }, owned.ctx);
+      owned.timer.actions.stop({}, owned.ctx);
+      assert.strictEqual(owned.calls.length, 2);
+      assert.strictEqual(
+        ownedPublished.some((item) => item.name === 'plugin.dataChanged' && item.payload && item.payload.topic === 'timer.calendar'),
+        false
+      );
+    } finally {
+      rimraf(owned.dir);
     }
   });
 

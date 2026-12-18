@@ -53,3 +53,27 @@ th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line
 .card-action-btn.relink:hover { background: #523821; color: #fff; }
 .card-action-btn.external { background: #1a2f3d; border-color: #2b6182; color: #9ce2ff; }
 .card-action-btn.external:hover { background: #264459; color: #fff; }
+
+
+.site-card-name-wrap { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.site-card-lang { font-size: 0.7rem; padding: 1px 5px; border-radius: 4px; background: #22304a; border: 1px solid #3c537a; color: #a9c7ff; white-space: nowrap; }
+.site-card-sent-title { font-size: 0.74rem; color: #b7c8e6; background: rgba(255, 255, 255, 0.04); border-radius: 4px; padding: 3px 6px; margin-top: 2px; word-break: break-word; }
+
+.site-custom-section { margin-top: 12px; background: #171c26; border: 1px solid #283142; border-radius: 10px; padding: 8px 12px; }
+.site-custom-summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 0.9rem; list-style: none; }
+.site-custom-summary::-webkit-details-marker { display: none; }
+.site-rules-badge { font-size: 0.76rem; font-weight: 500; padding: 2px 8px; border-radius: 999px; background: #202a3d; border: 1px solid #364563; color: #b7c9eb; }
+.site-custom-body { margin-top: 10px; border-top: 1px solid #252e3f; padding-top: 10px; }
+.site-custom-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.site-custom-toolbar .hint { margin: 0; min-height: 0; }
+.site-custom-help { margin: 4px 0 8px; font-size: 0.78rem; }
+.site-custom-help code { background: #0f141d; border: 1px solid #283244; border-radius: 4px; padding: 1px 4px; font-size: 0.76rem; }
+.site-rules-list { display: flex; flex-direction: column; gap: 6px; }
+.site-rule-row { display: grid; grid-template-columns: 110px minmax(190px, 1.1fr) minmax(160px, 1fr) minmax(160px, 1.2fr); gap: 6px; align-items: center; padding: 5px 6px; border-radius: 6px; background: #131822; border: 1px solid #222a3a; }
+.site-rule-row.is-custom { border-color: #36507d; background: #151d2b; }
+.site-rule-name { font-size: 0.84rem; font-weight: 600; }
+.site-rule-select, .site-rule-tpl { width: 100%; box-sizing: border-box; font-size: 0.8rem; padding: 4px 7px; min-width: 0; }
+.site-rule-preview { font-size: 0.76rem; color: var(--muted, #9aa6bd); word-break: break-word; }
+@media (max-width: 720px) {
+  .site-rule-row { grid-template-columns: 1fr; }
+}

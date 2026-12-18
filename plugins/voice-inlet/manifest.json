@@ -1,0 +1,44 @@
+{
+  "manifestVersion": 2,
+  "id": "voice-inlet",
+  "name": "音声認識の受け口",
+  "version": "1.2.0",
+  "category": "connect",
+  "tier": "standard",
+  "runtime": "inproc",
+  "main": "index.js",
+  "kind": "integration",
+  "defaultMode": "live",
+  "audience": "public",
+  "stability": "stable",
+  "provides": [],
+  "requires": [
+    "title.fanout@1"
+  ],
+  "api": {
+    "namespaces": [
+      "voice"
+    ],
+    "calls": [
+      "hub.fanoutReserved"
+    ]
+  },
+  "actions": {
+    "getStatus": "read",
+    "getRecent": "read",
+    "parse": "read",
+    "submit": "write"
+  },
+  "coreApi": 2,
+  "secrets": [
+    "obs.websocket"
+  ],
+  "needs": [
+    "events.emit",
+    "api.register",
+    "logger",
+    "api.call",
+    "title.reserved",
+    "secrets"
+  ]
+}

@@ -7,6 +7,8 @@
 var ORIGIN = 'http://127.0.0.1:18770';
 var listEl = document.getElementById('overlay-list');
 var emptyEl = document.getElementById('overlay-empty');
+var panelActive = true;
+var pageVisible = !document.hidden;
 
 function validPluginId(id) {
   return typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,31}$/.test(id);
@@ -58,12 +60,19 @@ function copyText(text) {
   if (area.parentNode) area.parentNode.removeChild(area);
 }
 
+function overlayCaption(name) {
+  if (name === 'title') return '題名';
+  if (name === 'live-sites') return '配信中のサイト';
+  if (name === 'clock') return 'タイマー';
+  return name;
+}
+
 function renderItem(item) {
   var li = document.createElement('li');
   li.className = 'overlay-item';
   var title = document.createElement('div');
   title.className = 'overlay-title';
-  title.textContent = item.label + ' / ' + item.name;
+  title.textContent = item.label + ' / ' + overlayCaption(item.name);
   var input = document.createElement('input');
   input.className = 'overlay-url';
   input.setAttribute('type', 'text');
@@ -80,7 +89,7 @@ function renderItem(item) {
   frame.className = 'overlay-preview';
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.setAttribute('src', item.url);
-  frame.setAttribute('title', item.label + ' / ' + item.name);
+  frame.setAttribute('title', item.label + ' / ' + overlayCaption(item.name));
   li.appendChild(title);
   li.appendChild(input);
   li.appendChild(button);
@@ -101,6 +110,7 @@ function paint(items) {
 }
 
 function refresh() {
+  if (!panelActive || document.hidden) return;
   window.marust.call('hub.getState', {}).then(function (state) {
     if (state && state.ok !== false) paint(collect(state.plugins));
   });
@@ -109,6 +119,23 @@ function refresh() {
 window.marust.onEvent(function (name) {
   if (name === 'modes.changed') refresh();
 });
+window.addEventListener('message', function (event) {
+  if (!event || event.source !== parent) return;
+  var msg = event.data;
+  if (!msg || msg.type !== 'marust:panel-activity') return;
+  var next = msg.active !== false;
+  if (next === panelActive) return;
+  panelActive = next;
+  if (panelActive && !document.hidden) refresh();
+});
+if (document.addEventListener) document.addEventListener('visibilitychange', function () {
+  var nextVisible = !document.hidden;
+  if (nextVisible === pageVisible) return;
+  pageVisible = nextVisible;
+  if (panelActive && nextVisible) refresh();
+});
 refresh();
 // 表示中の更新は 15 秒以上あける
-setInterval(refresh, 30000);
+setInterval(function () {
+  if (panelActive && !document.hidden) refresh();
+}, 30000);

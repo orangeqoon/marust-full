@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <script src="panel-state.js"></script><meta charset="utf-8"><title>サムネイル</title><link rel="stylesheet" href="panel.css"></head>
+<body>
+  <h1>配信サムネイル</h1>
+  <p class="hint">1枚の画像を選択したサイトへまとめて反映できます。縦横比を保って拡大し、画面全体を埋めるように中央から切り抜きます。</p>
+  <section class="mode-card" aria-live="polite">
+    <span class="mode-label">サムネイル機能</span>
+    <strong id="mode-state">状態を確認中…</strong>
+    <span id="mode-detail" class="hint"></span>
+  </section>
+  <div id="drop" class="drop" tabindex="0">ここへ画像をドラッグ＆ドロップ<br><small>またはファイルを選択</small></div>
+  <label>画像ファイル <input id="file" type="file" accept="image/png,image/jpeg"></label>
+  <fieldset><legend>反映先</legend><label><input class="site-choice" type="checkbox" value="youtube"> YouTube</label><label><input class="site-choice" type="checkbox" value="niconico"> ニコ生</label><label><input class="site-choice" type="checkbox" value="fc2"> FC2</label><label><input class="site-choice" type="checkbox" value="twitcasting"> ツイキャス</label><label><input class="site-choice" type="checkbox" value="vk"> VK</label></fieldset>
+  <fieldset id="targets"><legend>サイト別の対象</legend>
+    <div class="target-row" data-site-target="youtube">
+      <strong>YouTube</strong>
+      <label>対象 <select id="video-youtube" data-target-video="youtube"><option value="live">現在の配信枠</option><option value="explicit">IDを指定</option></select></label>
+      <label id="video-id-youtube-row" hidden>動画ID <input id="video-id-youtube" data-target-id="youtube" type="text" maxlength="120" placeholder="YouTube video ID"></label>
+    </div>
+    <div class="target-row" data-site-target="niconico">
+      <strong>ニコ生</strong>
+      <label>対象 <select id="video-niconico" data-target-video="niconico"><option value="live">現在の配信枠</option><option value="explicit">番組IDを指定</option></select></label>
+      <label id="video-id-niconico-row" hidden>番組ID <input id="video-id-niconico" data-target-id="niconico" type="text" maxlength="120" placeholder="lv123456789"></label>
+    </div>
+    <div class="target-row" data-site-target="fc2">
+      <strong>FC2</strong>
+      <label>対象 <select id="video-fc2" data-target-video="fc2"><option value="live">現在の配信枠</option><option value="explicit">チャンネルIDを指定</option></select></label>
+      <label id="video-id-fc2-row" hidden>チャンネルID <input id="video-id-fc2" data-target-id="fc2" type="text" maxlength="120" placeholder="12345678"></label>
+    </div>
+    <div class="target-row" data-site-target="twitcasting">
+      <strong>ツイキャス</strong>
+      <label>対象 <select id="video-twitcasting" data-target-video="twitcasting"><option value="live">現在の配信枠</option><option value="explicit">ライブIDを指定</option></select></label>
+      <label id="video-id-twitcasting-row" hidden>ライブID <input id="video-id-twitcasting" data-target-id="twitcasting" type="text" maxlength="120" placeholder="1234567890"></label>
+    </div>
+    <div class="target-row" data-site-target="vk">
+      <strong>VK</strong>
+      <label>対象 <select id="video-vk" data-target-video="vk"><option value="live">現在の配信枠</option><option value="explicit">スロットIDを指定</option></select></label>
+      <label id="video-id-vk-row" hidden>スロットID <input id="video-id-vk" data-target-id="vk" type="text" maxlength="120" placeholder="0"></label>
+    </div>
+  </fieldset>
+  <label class="toggle"><input id="immediate" type="checkbox"> 画像を選んだら確認なしで即時反映</label>
+  <label class="toggle"><input id="clipboard-enabled" type="checkbox"> クリップボード監視を有効にする</label>
+  <p id="watcher-state" class="image-info" aria-live="polite">監視状態を確認中…</p>
+  <fieldset><legend>Windowsの画像右クリック</legend>
+    <label><input id="context-menu-enabled" type="checkbox"> 「Marustでサムネイルにする」を登録する</label>
+    <button id="context-menu-repair" type="button">右クリック項目を修復</button>
+    <p id="context-menu-state" class="image-info" aria-live="polite">登録状態を確認中…</p>
+  </fieldset>
+  <p id="source-info" class="image-info" aria-live="polite"></p>
+  <button id="screenshot" type="button">スクリーンショットを撮って取り込む</button>
+  <img id="preview" class="preview" alt="サムネイルプレビュー（クリックで反映）" title="クリックするとサムネイルにします" hidden>
+  <p id="transform-info" class="image-info" aria-live="polite"></p>
+  <div class="actions"><button id="check" type="button">画像を確認</button><button id="send" type="button" class="primary" disabled>選択サイトへ反映</button></div>
+  <p id="status" class="status" aria-live="polite">待機中</p>
+  <section class="jobs-card" aria-live="polite"><h2>受信・送信結果</h2><p id="pending" class="image-info">確認待ちはありません</p><ul id="jobs" class="jobs"></ul></section>
+  <script src="bridge.js"></script><script src="panel.js"></script>
+</body>
+</html>

@@ -13,6 +13,9 @@ const qs = require('querystring');
 
 const HOST = 'live.fc2.com';
 const HOSTS = new Set([HOST]);
+const LOGIN_URL = 'https://live.fc2.com/';
+const LOGIN_OPEN_COOLDOWN_MS = 10 * 60 * 1000;
+const AUTH_OPEN_CODES = new Set(['not-configured', 'unauthorized', 'token-missing', 'settings-unavailable']);
 const COOKIE_NAME = 'cookies.fc2-main';
 const CONFIG_NAME = 'fc2.config';
 const PAGE_NAME = 'capture.fc2-main.page';
@@ -44,7 +47,59 @@ function createSiteFc2(deps) {
 
   let ctx = null;
   let chain = Promise.resolve();
+  let loginOpenAt = 0;
+  let loginOpenForOutage = false;
   const last = { result: '', at: '', live: null, title: '' };
+
+  function resetLoginOpen() {
+    loginOpenAt = 0;
+    loginOpenForOutage = false;
+  }
+
+  function nowMs() {
+    try {
+      const value = nowFn();
+      const ms = value instanceof Date ? value.getTime() : Number(value);
+      if (Number.isFinite(ms)) return ms;
+    } catch (_) {}
+    return Date.now();
+  }
+
+  function maybeOpenLogin(code) {
+    if (!AUTH_OPEN_CODES.has(code)) return false;
+    if (modeOf(ctx) !== 'live') return false;
+    let ext = null;
+    try { ext = ctx && ctx.external; } catch (_) { ext = null; }
+    if (!ext || typeof ext.open !== 'function') return false;
+    const t = nowMs();
+    if (loginOpenForOutage && loginOpenAt > 0 && t - loginOpenAt < LOGIN_OPEN_COOLDOWN_MS) {
+      return false;
+    }
+    loginOpenForOutage = true;
+    loginOpenAt = t;
+    log('open-login');
+    try {
+      Promise.resolve(ext.open(LOGIN_URL)).catch(() => {});
+    } catch (_) {}
+    return true;
+  }
+
+  function openLogin(params, passed) {
+    const box = passed || ctx;
+    let ext = null;
+    try { ext = box && box.external; } catch (_) { ext = null; }
+    if (!ext || typeof ext.open !== 'function') {
+      return Promise.resolve({ ok: false, error: 'unavailable' });
+    }
+    try {
+      return Promise.resolve(ext.open(LOGIN_URL)).then(
+        () => ({ ok: true }),
+        () => ({ ok: false, error: 'open-failed' })
+      );
+    } catch (_) {
+      return Promise.resolve({ ok: false, error: 'open-failed' });
+    }
+  }
 
   function fail(code) {
     const err = new Error(code);
@@ -354,16 +409,19 @@ function createSiteFc2(deps) {
       return { ok: false, error: 'needs-title' };
     }
     const auth = await loadAuth(ctx);
+    const isDryRun = !!(meta && meta.dryRun === true);
     if (!auth.configured) {
       log('unset');
+      if (!isDryRun) maybeOpenLogin('not-configured');
       return { ok: false, error: 'not-configured' };
     }
-    if (mode === 'shadow' || (meta && meta.dryRun === true)) {
+    if (mode === 'shadow' || isDryRun) {
       log('dry-run');
       return { ok: true, dryRun: true };
     }
     try {
       await perform(auth, title);
+      resetLoginOpen();
       note(true, title);
       log('updated');
       return { ok: true };
@@ -371,6 +429,7 @@ function createSiteFc2(deps) {
       const code = err && CODE_RE.test(err.code) ? err.code : 'http';
       note(false, '');
       log('failed');
+      maybeOpenLogin(code);
       return { ok: false, error: code };
     }
   }
@@ -426,18 +485,27 @@ function createSiteFc2(deps) {
   }
 
   return {
-    load(passed) { ctx = passed || null; },
+    load(passed) { ctx = passed || null; resetLoginOpen(); },
     start() {},
-    stop() {},
-    destroy() { ctx = null; },
-    onEvent() {},
+    stop() { resetLoginOpen(); },
+    destroy() { ctx = null; resetLoginOpen(); },
+    onEvent(name, payload, meta) {
+      if (name === 'auth.updated' && payload && payload.site === 'fc2') {
+        resetLoginOpen();
+        return;
+      }
+      if (name === 'plugin.dataChanged' && meta && meta.source === 'bulk-title'
+        && payload && payload.topic === 'site.notConfigured' && payload.site === 'fc2') {
+        maybeOpenLogin('not-configured');
+      }
+    },
     health() { return { ok: true, detail: 'site-fc2' }; },
     isConfigured: isConfigured,
     loginNeeds: loginNeeds,
     getStatus: getStatus,
     updateMetadata: updateMetadata,
     updateTitle: updateTitle,
-    actions: { getStatus: getStatus }
+    actions: { getStatus: getStatus, openLogin: openLogin }
   };
 }
 

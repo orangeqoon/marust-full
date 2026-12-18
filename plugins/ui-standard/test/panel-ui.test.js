@@ -1,0 +1,35 @@
+'use strict';
+const assert = require('assert');
+const { createPanelUiRouter } = require('../shell/core/panel-ui');
+function target() {
+ const listeners = new Map();
+ const w = { listeners, closed:false, addEventListener(n,fn) { listeners.set(n,fn); }, removeEventListener(n) {listeners.delete(n);} };
+ w.document = { defaultView:w, querySelectorAll:()=>w.frames||[] };
+ return w;
+}
+const main=target(), popup=target(), other=target();
+const frame={contentWindow:{}, isConnected:true, ownerDocument:popup.document, getAttribute:()=>'/plugins/thumbnail/ui/panel.html'};
+popup.frames=[frame];
+const router=createPanelUiRouter(main);
+router.attach(main); router.attach(popup); router.attach(popup);
+const receive=popup.listeners.get('message');
+receive({currentTarget:popup,source:{},data:{type:'marust:ui'}});
+assert.strictEqual(router.owner('thumbnail'),main,'unregistered source cannot select a UI window');
+receive({currentTarget:popup,source:frame.contentWindow,data:{type:'marust:ui'}});
+assert.strictEqual(router.owner('thumbnail'),popup);
+frame.ownerDocument=main.document;
+assert.strictEqual(router.owner('thumbnail'),main,'ownership follows moved frame');
+frame.ownerDocument=popup.document;
+const replies=[]; popup.marustPostToPanel=(target,msg)=>replies.push(msg);
+receive({currentTarget:popup,source:frame.contentWindow,data:{type:'marust:panel-state',state:{fields:[{id:'title',value:'draft'}]}}});
+receive({currentTarget:popup,source:{},data:{type:'marust:panel-state',state:{fields:[]}}});
+receive({currentTarget:popup,source:frame.contentWindow,data:{type:'marust:panel-state-ready'}});
+assert.strictEqual(replies[0].state.fields[0].value,'draft','snapshot follows frame and rejects forged source');
+receive({currentTarget:popup,source:frame.contentWindow,data:{type:'marust:panel-state',state:{value:'x'.repeat(131073)}}});
+receive({currentTarget:popup,source:frame.contentWindow,data:{type:'marust:panel-state-ready'}});
+assert.strictEqual(replies[1].state.fields[0].value,'draft','oversized state cannot replace snapshot');
+router.detach(popup);
+assert.strictEqual(router.owner('thumbnail'),main);
+assert.strictEqual(popup.listeners.size,0);
+router.dispose(); assert.strictEqual(main.listeners.size,0);
+console.log('panel UI routing source validation, adoption, cleanup PASS');

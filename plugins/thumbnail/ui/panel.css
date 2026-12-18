@@ -1,0 +1,35 @@
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+[hidden] { display: none !important; }
+body { margin: 12px; color: var(--text, #eee); background: var(--bg, #151821); }
+label { display: block; margin: 10px 0; }
+fieldset { border: 1px solid var(--line, #3b4354); border-radius: 8px; margin: 10px 0; padding: 4px 12px 8px; }
+fieldset label, .toggle { margin: 6px 0; }
+fieldset input, .toggle input { width: auto; margin-right: 6px; }
+input, select, button { box-sizing: border-box; width: 100%; padding: 8px; margin-top: 4px; }
+.actions { display: flex; gap: 8px; }
+.actions button { width: auto; flex: 1; }
+.primary { border: 1px solid #29a36a; }
+.hint, .status { color: var(--muted, #aaa); }
+.mode-card { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; padding: 10px 12px; margin: 12px 0; border: 1px solid var(--line, #3b4354); border-radius: 8px; background: var(--panel, #1c2130); }
+.mode-label { color: var(--muted, #aaa); }
+.mode-live { color: var(--ok, #55d68b); }
+.mode-shadow { color: var(--warn, #f0c674); }
+.mode-legacy { color: var(--danger, #ef6b73); }
+.image-info { min-height: 1.2em; margin: 6px 0; color: var(--muted, #aaa); font-size: .92em; }
+.target-row { border-top: 1px solid var(--line, #3b4354); margin-top: 8px; padding-top: 4px; }
+.target-row:first-of-type { border-top: 0; margin-top: 0; }
+.target-row strong { display: block; margin-top: 4px; }
+.jobs-card { border-top: 1px solid var(--line, #3b4354); margin-top: 16px; padding-top: 8px; }
+.jobs-card h2 { font-size: 1rem; margin: 0 0 6px; }
+.jobs { list-style: none; margin: 0; padding: 0; }
+.job { border: 1px solid var(--line, #3b4354); border-radius: 6px; margin: 6px 0; padding: 7px; }
+.job-results { display: block; color: var(--muted, #aaa); font-size: .9em; margin-top: 3px; }
+.retry-job, .open-pending { width: auto; margin-top: 6px; padding: 5px 8px; }
+.job-processing { border-color: var(--warn, #f0c674); }
+.job-succeeded { border-color: var(--ok, #55d68b); }
+.job-partial, .job-failed, .job-interrupted { border-color: var(--danger, #ef6b73); }
+.drop { border: 2px dashed #65708a; border-radius: 8px; padding: 24px 12px; text-align: center; margin: 12px 0; }
+.drop.over { border-color: #29a36a; background: rgba(41, 163, 106, .12); }
+.preview { display: block; width: 100%; max-width: 640px; aspect-ratio: 16 / 9; object-fit: contain; margin: 12px auto; background: #080a0f; }
+.preview[title] { cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible, .drop:focus-visible { outline: 2px solid var(--accent, #66d9ef); outline-offset: 2px; }

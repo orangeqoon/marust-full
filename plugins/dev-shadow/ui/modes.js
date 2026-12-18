@@ -11,6 +11,7 @@ var isWindow = false;
 var dialogBusy = false;
 var signature = '';
 var ticket = 0;
+var panelActive = true;
 var fileNote = document.createElement('p');
 var defaults = document.createElement('div');
 var tableWrap = document.createElement('div');
@@ -374,5 +375,11 @@ forceLegacyEl.addEventListener('click', function () {
 forceLiveEl.addEventListener('click', function () { setAllLive(); });
 window.marust.onPerm(function () { paintChrome(); });
 refresh();
-setInterval(refresh, 1000);
-window.marust.onEvent(function () { refresh(); });
+window.addEventListener('message', function (event) {
+  var msg = event && event.data;
+  if (!msg || msg.type !== 'marust:panel-activity') return;
+  panelActive = msg.active !== false;
+  if (panelActive) refresh();
+});
+setInterval(function () { if (panelActive) refresh(); }, 1000);
+window.marust.onEvent(function () { if (panelActive) refresh(); });

@@ -57,12 +57,12 @@ function fakeCtx(mode, opts) {
 }
 
 (async () => {
-  await test('manifest: v2・公開・試験中・既定は送らない（legacy）・版は 0.1.0・秘密なし', () => {
+  await test('manifest: v2・公開・試験中・既定は送らない（legacy）・版は 0.1.5・秘密なし', () => {
     assert.strictEqual(manifest.manifestVersion, 2);
     assert.strictEqual(manifest.audience, 'public');
     assert.strictEqual(manifest.stability, 'experimental');
     assert.strictEqual(manifest.defaultMode, 'legacy');
-    assert.strictEqual(manifest.version, '0.1.0');
+    assert.strictEqual(manifest.version, '0.1.5');
     assert.strictEqual(manifest.secrets, undefined);
     assert.strictEqual(manifest.external, undefined, '外へは通信しない');
   });

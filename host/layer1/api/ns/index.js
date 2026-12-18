@@ -25,5 +25,6 @@ module.exports = [
   require('./home'),
   require('./settings'),
   require('./migration'),
-  require('./diagnostics')
+  require('./diagnostics'),
+  require('./thumbnail')
 ];

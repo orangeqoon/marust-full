@@ -1,0 +1,232 @@
+/* NeonTimerApp の配色・発光・密度だけを移植する。処理と保存は丸スト側を使う。 */
+body.neon-compact {
+  --main-neon: #00ff66;
+  --main-bright: #afffaf;
+  --timer-font-family: Orbitron, "Roboto Mono", "Cascadia Mono", Consolas, monospace;
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 5px;
+  background: rgba(0, 0, 0, 0.85);
+  border: 1px solid var(--main-neon);
+  box-shadow: inset 0 0 10px var(--main-neon);
+  color: var(--main-bright);
+  font-family: Orbitron, "Segoe UI", sans-serif;
+}
+
+body.neon-compact .header-row {
+  margin: 2px 0 4px;
+}
+
+body.neon-compact .icon-btn {
+  background: transparent;
+  border-color: var(--main-neon);
+  color: var(--main-bright);
+  padding: 2px 6px;
+}
+
+body.neon-compact .timer-section {
+  flex: 1 1 auto;
+  min-height: 120px;
+  margin-bottom: 5px;
+  padding: 8px 8px 10px;
+  background: rgba(0, 0, 0, 0.35);
+  border-color: rgba(0, 255, 102, 0.4);
+  border-radius: 4px;
+  box-shadow: inset 0 0 14px rgba(0, 255, 102, 0.12);
+}
+
+body.neon-compact .link-history-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 6px;
+}
+
+body.neon-compact #calendar-status,
+body.neon-compact .recent-history-status {
+  color: #9aa3b5;
+  font-size: 11px;
+}
+
+body.neon-compact .labels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, 0.45fr);
+  align-items: end;
+  gap: 6px;
+}
+
+body.neon-compact .field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+body.neon-compact .labels label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+body.neon-compact #title {
+  width: 100%;
+  min-height: 3.1rem;
+  padding: 4px 8px;
+  font-size: clamp(1.65rem, 5vw, 2.4rem);
+  font-weight: 700;
+  line-height: 1.1;
+  color: #f3f3f3;
+  border-color: rgba(0, 255, 255, 0.75);
+  box-shadow: 0 0 8px rgba(0, 255, 255, 0.18);
+}
+
+body.neon-compact #category {
+  width: 100%;
+  min-height: 2.2rem;
+}
+
+body.neon-compact .recent-history {
+  margin-top: 5px;
+  padding: 5px 7px;
+  border: 1px solid rgba(0, 255, 102, 0.45);
+  background: rgba(0, 0, 0, 0.35);
+}
+
+body.neon-compact .recent-history h2 {
+  margin: 0 0 3px;
+  color: var(--main-bright);
+  font-size: 12px;
+}
+
+body.neon-compact .recent-history-rows {
+  display: grid;
+  gap: 2px;
+  max-height: 7rem;
+  overflow: auto;
+}
+
+body.neon-compact .recent-history-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+  border-bottom: 1px solid rgba(0, 255, 102, 0.18);
+  font-size: 11px;
+}
+
+body.neon-compact .recent-history-item strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body:not(.neon-compact) #recent-history,
+body:not(.neon-compact) .link-history-row {
+  display: none;
+}
+
+body.neon-compact #display {
+  color: #fff;
+  font-family: var(--timer-font-family);
+  text-shadow: 0 0 5px var(--main-bright), 0 0 15px var(--main-neon), 0 0 30px var(--main-neon);
+}
+
+body.neon-compact #display.time-up {
+  color: #ff4500;
+  text-shadow: 0 0 8px #ff4500, 0 0 20px #ff2200, 0 0 35px #ff0000;
+}
+
+body.neon-compact #progress-bar {
+  background-color: var(--main-neon);
+  box-shadow: 0 0 8px var(--main-neon);
+}
+
+body.neon-compact #status,
+body.neon-compact .hint {
+  color: #9aa3b5;
+  font-size: 11px;
+}
+
+body.neon-compact .labels,
+body.neon-compact #duration,
+body.neon-compact .controls-row,
+body.neon-compact .modes {
+  gap: 4px;
+  margin: 4px 0;
+}
+
+body.neon-compact .labels label {
+  color: var(--main-bright);
+  font-size: 11px;
+}
+
+body.neon-compact input,
+body.neon-compact select,
+body.neon-compact button {
+  border-color: rgba(0, 255, 102, 0.65);
+  border-radius: 3px;
+  background: rgba(17, 17, 17, 0.9);
+}
+
+body.neon-compact #title,
+body.neon-compact #category { width: 100%; }
+
+body.neon-compact button {
+  padding: 4px 8px;
+}
+
+body.neon-compact #start {
+  background: rgba(0, 96, 45, 0.8);
+  border-color: var(--main-neon);
+  color: var(--main-bright);
+}
+
+body.neon-compact #stop {
+  background: rgba(80, 24, 24, 0.85);
+}
+
+body.neon-compact .preset {
+  border-color: #00ffff;
+  box-shadow: 0 0 4px rgba(0, 255, 255, 0.45);
+}
+
+body.neon-compact #font-dialog {
+  border-color: var(--main-neon);
+  box-shadow: 0 0 20px rgba(0, 255, 102, 0.5);
+}
+
+/* 本体は題名→カテゴリ→プリセット、狭いポップアウトはタイマー→プリセット→題名。 */
+@media (max-width: 760px) {
+  body {
+    display: flex;
+    flex-direction: column;
+    padding: 5px;
+  }
+  body > .header-row { order: 0; }
+  body > .timer-section { order: 1; }
+  body > #presets { order: 2; }
+  body > .labels { order: 3; }
+  body > .hint { order: 4; }
+  body > #duration { order: 5; }
+  body > .controls-row { order: 6; }
+  body > #error { order: 7; }
+  body > .modes { order: 8; }
+  body > .link-history-row { order: 9; }
+  body > #recent-history { order: 10; }
+
+  body.neon-compact .labels {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    margin: 4px 0 2px;
+  }
+  body.neon-compact .labels #title {
+    min-height: 3.1rem;
+    font-size: clamp(1.55rem, 7vw, 2.35rem);
+  }
+  body.neon-compact .labels #category {
+    min-height: 2rem;
+    font-size: .9rem;
+  }
+  body.neon-compact .category-label .icon-btn { min-height: 1.8rem; }
+  body.neon-compact #presets { margin: 6px 0 7px; }
+}

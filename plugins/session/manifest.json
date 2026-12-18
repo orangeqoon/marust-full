@@ -10,7 +10,7 @@
       "session.*"
     ]
   },
-  "version": "1.0.0",
+  "version": "1.0.5",
   "tier": "advanced",
   "manifestVersion": 2,
   "runtime": "inproc",

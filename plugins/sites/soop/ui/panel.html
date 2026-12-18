@@ -1,12 +1,15 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
+  <script src="panel-state.js"></script>
   <meta charset="utf-8">
   <title>SOOP</title>
   <link rel="stylesheet" href="panel.css">
 </head>
 <body>
   <h1>SOOP</h1>
+  <p id="recovery-state" role="status">接続状態を確認しています…</p>
+  <p id="recovery-guide">Marust拡張のあるブラウザでSOOPにログインし、配信管理画面で題名を一度保存してください。拡張のSOOP「今すぐ送る」で同期後、ここで状態を確認します。通信切断は自動で再試行し、ログイン再同期後は最新の題名を再送します。</p>
   <dl>
     <dt>設定</dt>
     <dd id="configured">-</dd>
@@ -17,6 +20,8 @@
   </dl>
   <p class="actions">
     <button id="refresh" type="button">更新</button>
+    <button id="dashboard" type="button">SOOPの配信管理を開く</button>
+    <button id="reconnect" type="button">再接続・最新の題名を再送</button>
   </p>
   <script src="theme-apply.js"></script>
   <script src="panel.js"></script>

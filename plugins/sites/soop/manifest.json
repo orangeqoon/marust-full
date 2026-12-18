@@ -2,7 +2,7 @@
   "id": "soop",
   "name": "SOOP",
   "category": "destination",
-  "version": "0.1.0",
+  "version": "0.1.6",
   "tier": "standard",
   "manifestVersion": 2,
   "runtime": "inproc",
@@ -23,7 +23,10 @@
       ],
       "defaultMode": "legacy",
       "actions": {
-        "getStatus": "read"
+        "getStatus": "read",
+        "checkAuth": "read",
+        "reconnect": "write",
+        "openDashboard": "write"
       },
       "panels": [
         {
@@ -33,8 +36,24 @@
         }
       ],
       "needs": [
-        "secrets"
-      ]
+        "secrets",
+        "api.call",
+        "external.open"
+      ],
+      "api": {
+        "calls": [
+          "favorites.get"
+        ]
+      },
+      "subscribes": [
+        "auth.updated",
+        "plugin.dataChanged"
+      ],
+      "external": {
+        "hosts": [
+          "dashboard.sooplive.com"
+        ]
+      }
     }
   },
   "audience": "public",

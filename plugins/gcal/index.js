@@ -10,6 +10,8 @@
 const fs = require('fs');
 const path = require('path');
 const { oauthState, DEFAULT_REDIRECT } = require('./lib/oauth-state');
+const { createRecordStore, cleanSessionId } = require('./lib/records');
+const { publicSettings, validatePatch, writeConfig } = require('./lib/settings');
 
 const RETRY_BASE_MS = 30 * 1000;
 const RETRY_MAX_MS = 10 * 60 * 1000;
@@ -102,9 +104,10 @@ function normalizeConfig(raw) {
   };
 }
 
-function resolveTitle(title, config) {
+function resolveTitle(title, config, fallbackTitle) {
   const text = title == null ? '' : String(title).trim();
   if (text) return text;
+  if (fallbackTitle && typeof fallbackTitle === 'string' && fallbackTitle.trim()) return fallbackTitle.trim();
   return config.defaultTitle || DEFAULT_TITLE;
 }
 
@@ -114,8 +117,10 @@ function provisionalSeconds(payload, config) {
   return config.provisionalCountupSeconds;
 }
 
-function canMerge(last, title, startIso, gapMinutes) {
+function canMerge(last, title, startIso, gapMinutes, calendarId) {
+  if (!(Number.isFinite(gapMinutes) && gapMinutes > 0)) return false;
   if (!last || !last.eventId || last.title !== title) return false;
+  if (!calendarId || last.calendarId !== calendarId) return false;
   const endMs = Date.parse(last.end);
   const startMs = Date.parse(startIso);
   if (!Number.isFinite(endMs) || !Number.isFinite(startMs)) return false;
@@ -185,14 +190,10 @@ function writeJson(file, value) {
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(value));
   try {
-    fs.rmSync(file, { force: true });
     fs.renameSync(tmp, file);
   } catch (err) {
-    try {
-      fs.copyFileSync(tmp, file);
-    } finally {
-      fs.rmSync(tmp, { force: true });
-    }
+    try { fs.rmSync(tmp, { force: true }); } catch (_) { /* keep the existing file */ }
+    throw err;
   }
 }
 
@@ -228,10 +229,12 @@ function createGcal(deps) {
   let lastError = null;
   let creds = null;
   let timer = null;
+  let timerAt = 0;
   let draining = null;
   let chain = Promise.resolve();
   let seq = 0;
   let sentCount = 0;
+  let records = null;
 
   function nowDate() {
     try {
@@ -281,6 +284,51 @@ function createGcal(deps) {
     return path.join(ctx.dataDir, 'queue.json');
   }
 
+  function recordsStore() {
+    if (!records) records = createRecordStore({ dir: ctx && ctx.dataDir ? ctx.dataDir : '' });
+    return records;
+  }
+
+  function publishRecord(row) {
+    try {
+      // Port access itself can throw; notifications must not abort recording.
+      if (!ctx || !row || !ctx.bus || typeof ctx.bus.publish !== 'function') return;
+      const source = typeof ctx.id === 'string' && ctx.id ? ctx.id : 'gcal';
+      ctx.bus.publish('plugin.dataChanged', {
+        topic: 'calendar.record',
+        sessionId: row.sessionId,
+        state: row.state,
+        eventId: row.eventId || '',
+        error: row.error || null,
+        updatedAt: row.updatedAt
+      }, { source: source, occurredAt: row.updatedAt });
+    } catch (_) { /* notification failure must not undo durable state */ }
+  }
+
+  function updateRecord(sessionId, state, eventId, error, publish) {
+    const id = cleanSessionId(sessionId);
+    if (!id || !records) return null;
+    const out = records.upsert({
+      sessionId: id,
+      state: state,
+      eventId: eventId,
+      error: error,
+      updatedAt: nowIso()
+    });
+    if (!out.ok) {
+      lastError = 'disk';
+      log('warn', 'record-write-failed');
+      return null;
+    }
+    if (out.ok && out.changed && publish !== false) publishRecord(out.row);
+    return out.ok ? out.row : null;
+  }
+
+  function queueRecordState(item, state, error, publish) {
+    if (!item || !item.sessionId) return null;
+    return updateRecord(item.sessionId, state, item.eventId || '', error, publish);
+  }
+
   function persist() {
     if (!ctx || !ctx.dataDir) return;
     try {
@@ -292,6 +340,7 @@ function createGcal(deps) {
           title: active.title || '',
           start: active.start || '',
           end: active.end || '',
+          calendarId: cleanCalendarId(active.calendarId || config.calendarId),
           pending: active.pending === true,
           finalized: active.finalized === true,
           finalEndAt: active.finalEndAt || ''
@@ -301,7 +350,8 @@ function createGcal(deps) {
           sessionId: last.sessionId || '',
           title: last.title || '',
           start: last.start || '',
-          end: last.end || ''
+          end: last.end || '',
+          calendarId: cleanCalendarId(last.calendarId || config.calendarId)
         } : null,
         lastOp: lastOp,
         lastOpAt: lastOpAt,
@@ -329,8 +379,12 @@ function createGcal(deps) {
     lastOpAt = null;
     lastError = null;
     if (!data || typeof data !== 'object') return;
-    if (data.active && typeof data.active === 'object') active = data.active;
+    if (data.active && typeof data.active === 'object') {
+      active = data.active;
+      active.calendarId = cleanCalendarId(active.calendarId || config.calendarId);
+    }
     if (data.last && typeof data.last === 'object' && data.last.eventId) last = data.last;
+    if (last) last.calendarId = cleanCalendarId(last.calendarId || config.calendarId);
     if (data.lastOp === 'create' || data.lastOp === 'extend' || data.lastOp === 'finalize') lastOp = data.lastOp;
     if (typeof data.lastOpAt === 'string') lastOpAt = data.lastOpAt;
     if (typeof data.lastError === 'string' && /^[a-z0-9-]{1,40}$/.test(data.lastError)) lastError = data.lastError;
@@ -342,7 +396,7 @@ function createGcal(deps) {
     queue = [];
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
-      if (!item || (item.op !== 'create' && item.op !== 'extend' && item.op !== 'finalize')) continue;
+      if (!item || (item.op !== 'create' && item.op !== 'extend' && item.op !== 'finalize' && item.op !== 'retitle')) continue;
       queue.push({
         id: typeof item.id === 'string' ? item.id : ('q' + (++seq)),
         op: item.op,
@@ -523,10 +577,12 @@ function createGcal(deps) {
         if (item.sessionId === sent.sessionId && !item.eventId && item.op !== 'create') item.eventId = sent.eventId;
       }
     }
-    if (sent.op === 'create' || sent.op === 'extend') {
+    if (sent.op === 'create' || sent.op === 'extend' || sent.op === 'retitle') {
       if (active && active.sessionId === sent.sessionId) {
         active.eventId = sent.eventId || active.eventId || '';
         active.pending = false;
+        active.calendarId = cleanCalendarId(sent.calendarId || active.calendarId || config.calendarId);
+        if (sent.title) active.title = sent.title;
         if (sent.op === 'create') {
           active.start = sent.start;
           active.end = sent.end;
@@ -540,11 +596,12 @@ function createGcal(deps) {
         sessionId: sent.sessionId,
         title: sent.title,
         start: sent.start,
-        end: sent.end
+        end: sent.end,
+        calendarId: cleanCalendarId(sent.calendarId || config.calendarId)
       };
       if (active && active.sessionId === sent.sessionId) active = null;
     }
-    if (sent.op === 'create' || sent.op === 'extend' || sent.op === 'finalize') {
+    if (sent.op === 'create' || sent.op === 'extend' || sent.op === 'retitle' || sent.op === 'finalize') {
       lastOp = sent.op;
       lastOpAt = nowIso();
     }
@@ -571,13 +628,34 @@ function createGcal(deps) {
       sessionId: plan.sessionId,
       title: plan.title,
       start: plan.start,
-      end: end
+      end: end,
+      calendarId: plan.calendarId || config.calendarId
     });
+    updateRecord(plan.sessionId, 'shadow', eventId, null, true);
     persist();
     log('info', plan.op);
   }
 
   function enqueue(plan) {
+    if (plan.op === 'retitle') {
+      for (let i = 0; i < queue.length; i += 1) {
+        const existing = queue[i];
+        if (existing.sessionId !== plan.sessionId) continue;
+        if (existing.op === 'create' && !existing.eventId) {
+          existing.title = plan.title || existing.title;
+          saveQueue();
+          queueRecordState(existing, 'pending', null, true);
+          return;
+        }
+        if (existing.op === 'retitle') {
+          existing.title = plan.title || existing.title;
+          if (plan.eventId) existing.eventId = plan.eventId;
+          saveQueue();
+          queueRecordState(existing, 'pending', null, true);
+          return;
+        }
+      }
+    }
     if (plan.op === 'finalize') {
       for (let i = 0; i < queue.length; i += 1) {
         const existing = queue[i];
@@ -587,6 +665,7 @@ function createGcal(deps) {
           existing.start = plan.start;
           if (plan.eventId) existing.eventId = plan.eventId;
           saveQueue();
+          queueRecordState(existing, 'pending', null, true);
           return;
         }
       }
@@ -607,6 +686,7 @@ function createGcal(deps) {
       nextAt: 0
     });
     saveQueue();
+    queueRecordState(queue[queue.length - 1], 'pending', null, true);
   }
 
   function convertExtendToCreate(item) {
@@ -632,20 +712,35 @@ function createGcal(deps) {
     if (timer == null) return;
     try { clearTimer(timer); } catch (err) { /* タイマー解除の失敗は無視 */ }
     timer = null;
+    timerAt = 0;
   }
 
   function arm(ms) {
     disarm();
     const delay = Math.max(0, Math.floor(ms));
     try {
+      const at = nowMs() + delay;
       timer = setTimer(() => {
         timer = null;
+        timerAt = 0;
         kickDrain().catch(() => {});
       }, delay);
+      timerAt = at;
       if (timer && typeof timer.unref === 'function') timer.unref();
     } catch (err) {
       timer = null;
+      timerAt = 0;
     }
+  }
+
+  function armNextQueue() {
+    if (!queue.length) { disarm(); return; }
+    // Queue order is FIFO. Scheduling from the minimum future item can strand
+    // a due item behind a just-retried head item. A due head gets one turn.
+    const now = nowMs();
+    const due = Number(queue[0].nextAt);
+    const nextAt = Number.isFinite(due) ? Math.max(now + 1, due) : now + 1;
+    if (!(timer != null && timerAt > now && timerAt <= nextAt)) arm(nextAt - now);
   }
 
   async function send(item) {
@@ -661,7 +756,8 @@ function createGcal(deps) {
           sessionId: item.sessionId,
           title: item.title,
           start: item.start,
-          end: item.end
+          end: item.end,
+          calendarId: item.calendarId
         };
       } catch (err) {
         if (err && err.code === 'http-409') {
@@ -671,7 +767,8 @@ function createGcal(deps) {
             sessionId: item.sessionId,
             title: item.title,
             start: item.start,
-            end: item.end
+            end: item.end,
+            calendarId: item.calendarId
           };
         }
         throw err;
@@ -701,7 +798,36 @@ function createGcal(deps) {
         sessionId: item.sessionId,
         title: item.title,
         start: item.start,
-        end: item.end
+        end: item.end,
+        calendarId: item.calendarId
+      };
+    }
+    if (item.op === 'retitle') {
+      let data;
+      try {
+        data = await calendar(eventUrl(item.calendarId, item.eventId), 'GET');
+      } catch (err) {
+        if (err && err.code === 'http-404') throw fail('unmarked');
+        throw err;
+      }
+      if (!isMarked(data)) throw fail('unmarked');
+      await calendar(eventUrl(item.calendarId, item.eventId), 'PATCH', {
+        summary: clipChars(item.title, 1024),
+        extendedProperties: {
+          private: {
+            marust: '1',
+            sessionId: String(item.sessionId || '')
+          }
+        }
+      });
+      return {
+        op: 'retitle',
+        eventId: item.eventId,
+        sessionId: item.sessionId,
+        title: item.title,
+        start: item.start,
+        end: item.end,
+        calendarId: item.calendarId
       };
     }
     if (item.op === 'finalize') {
@@ -725,34 +851,55 @@ function createGcal(deps) {
         sessionId: item.sessionId,
         title: item.title,
         start: start,
-        end: end
+        end: end,
+        calendarId: item.calendarId
       };
     }
     throw fail('bad-op');
   }
 
-  function dropPermanent(item, code) {
-    queue.shift();
+  function isNeedsLogin(code) {
+    return code === 'unavailable' || code === 'bad-secret' || code === 'refresh-unavailable' ||
+      code === 'refresh-failed' || code === 'http-401' || code === 'calendar-scope';
+  }
+
+  function dropPermanent(item, code, index) {
+    const at = index == null ? queue.indexOf(item) : index;
+    if (at >= 0) queue.splice(at, 1);
     lastError = code;
     if (item.op === 'finalize' || item.op === 'extend') {
       if (active && active.sessionId === item.sessionId) active = null;
       if (last && item.eventId && last.eventId === item.eventId) last = null;
     }
+    updateRecord(item.sessionId, 'error', item.eventId || '', code, true);
     saveQueue();
     persist();
     log('warn', code);
   }
 
-  async function loop() {
+  async function loop(options) {
+    const targetSessionId = options && options.sessionId ? options.sessionId : '';
     while (queue.length) {
-      const item = queue[0];
+      const index = targetSessionId
+        ? queue.findIndex((row) => row && row.sessionId === targetSessionId)
+        : 0;
+      if (index < 0) {
+        if (targetSessionId) armNextQueue();
+        else disarm();
+        return;
+      }
+      const item = queue[index];
       if (item.nextAt > nowMs()) {
-        arm(item.nextAt - nowMs());
+        armNextQueue();
         return;
       }
       if ((item.op === 'finalize' || item.op === 'extend') && !item.eventId) {
         const id = findEventId(item.sessionId);
-        if (id) item.eventId = id;
+        if (id) {
+          item.eventId = id;
+          queueRecordState(item, 'pending', null, true);
+          saveQueue();
+        }
         else {
           arm(RETRY_BASE_MS);
           return;
@@ -760,10 +907,12 @@ function createGcal(deps) {
       }
       try {
         const sent = await send(item);
-        queue.shift();
+        queue.splice(index, 1);
         remember(sent);
         sentCount += 1;
-        lastError = null;
+        if (!targetSessionId || queue.length === 0) lastError = null;
+        const hasMore = queue.some((row) => row && row.sessionId === sent.sessionId);
+        updateRecord(sent.sessionId, hasMore ? 'pending' : 'sent', sent.eventId || '', null, true);
         saveQueue();
         persist();
         log('info', sent.op);
@@ -771,19 +920,21 @@ function createGcal(deps) {
         const code = asCode(err);
         if (code === 'unmarked' && item.op === 'extend') {
           convertExtendToCreate(item);
+          queueRecordState(item, 'pending', null, true);
           saveQueue();
           continue;
         }
         if (code === 'unmarked' || code === 'not-timed' || code === 'http-404' || code === 'bad-op') {
-          dropPermanent(item, code);
+          dropPermanent(item, code, index);
           continue;
         }
         item.attempts = (Number(item.attempts) || 0) + 1;
         const delay = backoffMs(item.attempts);
         item.nextAt = nowMs() + delay;
         if (code !== 'unavailable') lastError = code;
+        updateRecord(item.sessionId, isNeedsLogin(code) ? 'needs-login' : 'error', item.eventId || '', code, true);
         saveQueue();
-        arm(delay);
+        armNextQueue();
         log('warn', 'queued ' + code);
         return;
       }
@@ -791,12 +942,12 @@ function createGcal(deps) {
     disarm();
   }
 
-  function kickDrain() {
+  function kickDrain(targetSessionId) {
     if (draining) return draining;
     draining = (async () => {
       try {
         if (currentMode() !== 'live') return;
-        await loop();
+        await loop(targetSessionId ? { sessionId: targetSessionId } : undefined);
       } finally {
         draining = null;
       }
@@ -843,14 +994,37 @@ function createGcal(deps) {
     return isoOr(meta && meta.occurredAt, '') || nowIso();
   }
 
+  const SESSION_EVENTS = new Set([
+    'session.started',
+    'session.resumed',
+    'session.paused',
+    'session.ended',
+    'session.retitled'
+  ]);
+
+  function normalizeTimerEvent(name, payload, meta) {
+    if (name !== 'plugin.dataChanged' || !meta || meta.source !== 'timer') return null;
+    if (!payload || typeof payload !== 'object' || payload.topic !== 'timer.calendar') return null;
+    const eventName = typeof payload.event === 'string' ? payload.event : '';
+    if (!SESSION_EVENTS.has(eventName)) return null;
+    return { name: eventName, payload: payload };
+  }
+
   function accept(name, payload, meta) {
     const mode = currentMode();
     if (mode !== 'shadow' && mode !== 'live') return false;
+    if (!payload || typeof payload !== 'object') return false;
+    if (name === 'stream.metadata.changed') {
+      return meta && meta.source === 'bulk-title' && active !== null && typeof payload.title === 'string';
+    }
+    const timerEv = normalizeTimerEvent(name, payload, meta);
+    if (timerEv) {
+      return config.recordSources.indexOf('timer') !== -1;
+    }
     if (!meta || meta.source !== 'session') return false;
-    if (name !== 'session.started' && name !== 'session.resumed' && name !== 'session.paused' && name !== 'session.ended') {
+    if (!SESSION_EVENTS.has(name)) {
       return false;
     }
-    if (!payload || typeof payload !== 'object') return false;
     const source = payload.source == null ? '' : String(payload.source);
     return config.recordSources.indexOf(source) !== -1;
   }
@@ -867,24 +1041,39 @@ function createGcal(deps) {
       start: active.start,
       end: at,
       description: config.description,
-      calendarId: config.calendarId
+      calendarId: active.calendarId || config.calendarId
     });
   }
 
+  function readFallbackTitle() {
+    if (!ctx || typeof ctx.dataDir !== 'string' || !ctx.dataDir) return '';
+    try {
+      const p = path.resolve(ctx.dataDir, '..', 'bulk-title', 'title-state.json');
+      if (fs.existsSync(p)) {
+        const raw = String(fs.readFileSync(p, 'utf8')).replace(/^\uFEFF/, '');
+        const data = JSON.parse(raw);
+        if (data && typeof data.title === 'string' && data.title.trim()) return data.title.trim();
+      }
+    } catch (_) {}
+    return '';
+  }
+
   async function openSession(name, payload, meta) {
-    const title = resolveTitle(payload.title, config);
+    const fallback = readFallbackTitle();
+    const title = resolveTitle(payload.title, config, fallback);
     const start = activityStart(name, payload, meta);
     const end = new Date(Date.parse(start) + provisionalSeconds(payload, config) * 1000).toISOString();
     const sessionId = payload.id == null ? '' : String(payload.id);
     if (active && active.sessionId !== sessionId) await closeActive(start);
     if (active && active.sessionId === sessionId) return;
-    if (canMerge(last, title, start, config.mergeGapMinutes)) {
+    if (name === 'session.resumed' && canMerge(last, title, start, config.mergeGapMinutes, config.calendarId)) {
       active = {
         eventId: last.eventId,
         sessionId: sessionId,
         title: title,
         start: last.start,
         end: end,
+        calendarId: last.calendarId || config.calendarId,
         pending: false,
         finalized: false,
         finalEndAt: ''
@@ -899,7 +1088,7 @@ function createGcal(deps) {
         activityStart: start,
         activityEnd: end,
         description: config.description,
-        calendarId: config.calendarId
+        calendarId: active.calendarId
       });
       return;
     }
@@ -909,6 +1098,7 @@ function createGcal(deps) {
       title: title,
       start: start,
       end: end,
+      calendarId: config.calendarId,
       pending: true,
       finalized: false,
       finalEndAt: ''
@@ -921,7 +1111,7 @@ function createGcal(deps) {
       start: start,
       end: end,
       description: config.description,
-      calendarId: config.calendarId
+      calendarId: active.calendarId
     });
   }
 
@@ -932,15 +1122,49 @@ function createGcal(deps) {
     await closeActive(requestedEnd(name, payload, meta));
   }
 
+  async function retitleSession(payload) {
+    if (!active || !payload || typeof payload.title !== 'string') return;
+    const sessionId = payload.id == null ? active.sessionId : String(payload.id);
+    if (sessionId && active.sessionId && sessionId !== active.sessionId) return;
+    const title = clipChars(payload.title, 1024);
+    if (!title || title === active.title) return;
+    active.title = title;
+    await commit({
+      op: 'retitle',
+      eventId: active.eventId || '',
+      sessionId: active.sessionId,
+      title: title,
+      start: active.start,
+      end: active.end,
+      description: config.description,
+      calendarId: active.calendarId || config.calendarId
+    });
+  }
+
   async function handle(name, payload, meta) {
     if (!ctx) return;
-    reloadConfig();
-    if (!accept(name, payload, meta)) return;
-    if (name === 'session.started' || name === 'session.resumed') {
-      await openSession(name, payload, meta);
+    if (name === 'auth.reauthCompleted') {
+      if (payload && payload.site === 'google' && payload.state === 'succeeded') {
+        creds = null;
+        if (currentMode() === 'live' && queue.length) {
+          await doFlush();
+        }
+      }
       return;
     }
-    await closeSession(name, payload, meta);
+    reloadConfig();
+    if (!accept(name, payload, meta)) return;
+    const timerEv = normalizeTimerEvent(name, payload, meta);
+    const eventName = timerEv ? timerEv.name : name;
+    if (eventName === 'stream.metadata.changed' || eventName === 'session.retitled') {
+      await retitleSession(payload);
+      return;
+    }
+    if (eventName === 'session.started' || eventName === 'session.resumed') {
+      await openSession(eventName, payload, meta);
+      return;
+    }
+    await closeSession(eventName, payload, meta);
   }
 
   function onEvent(name, payload, meta) {
@@ -949,6 +1173,76 @@ function createGcal(deps) {
     return job.catch((err) => {
       lastError = asCode(err);
     });
+  }
+
+  function validateActionObject(params) {
+    return params && typeof params === 'object' && !Array.isArray(params) ? params : null;
+  }
+
+  function getRecords(params, passed) {
+    if (!ctx) return { ok: false, error: 'not-ready' };
+    const input = params == null ? {} : validateActionObject(params);
+    if (!input) return { ok: false, error: 'bad-value' };
+    let sessionIds;
+    if (Object.prototype.hasOwnProperty.call(input, 'sessionIds')) {
+      if (!Array.isArray(input.sessionIds) || input.sessionIds.length > 5000) return { ok: false, error: 'bad-value' };
+      sessionIds = [];
+      for (let i = 0; i < input.sessionIds.length; i += 1) {
+        if (cleanSessionId(input.sessionIds[i]) !== input.sessionIds[i]) return { ok: false, error: 'bad-value' };
+        sessionIds.push(input.sessionIds[i]);
+      }
+    }
+    const rows = recordsStore().get(sessionIds);
+    return { ok: true, rows: Array.isArray(rows) ? rows.slice(0, 5000) : [] };
+  }
+
+  function getSettings(params, passed) {
+    if (!ctx) return { ok: false, error: 'not-ready' };
+    const input = params == null ? {} : validateActionObject(params);
+    if (!input || Object.keys(input).length) return { ok: false, error: 'bad-value' };
+    return Object.assign({ ok: true }, publicSettings(config));
+  }
+
+  function setSettings(params, passed) {
+    if (!ctx) return { ok: false, error: 'not-ready' };
+    const checked = validatePatch(params);
+    if (!checked.ok) return checked;
+    const saved = writeConfig(ctx.dataDir, checked.patch);
+    if (!saved.ok) return saved;
+    reloadConfig();
+    return Object.assign({ ok: true }, publicSettings(config));
+  }
+
+  function retrySession(params, passed) {
+    const job = chain.then(() => doRetrySession(params, passed));
+    chain = job.then(() => {}, () => {});
+    return job;
+  }
+
+  async function doRetrySession(params, passed) {
+    if (!ctx) return { ok: false, error: 'not-ready' };
+    const input = validateActionObject(params);
+    if (!input || cleanSessionId(input.sessionId) !== input.sessionId) return { ok: false, error: 'bad-value' };
+    if (draining) await draining;
+    const sessionId = input.sessionId;
+    const row = recordsStore().find(sessionId);
+    const selected = queue.filter((item) => item && item.sessionId === sessionId);
+    if (!selected.length) {
+      if (row && row.state === 'sent') {
+        return Object.assign({ ok: true, sent: 0, queueCount: queue.length }, row);
+      }
+      return { ok: false, error: 'not-found' };
+    }
+    const mode = currentMode(passed);
+    if (mode !== 'live') return { ok: false, error: 'not-live' };
+    for (let i = 0; i < selected.length; i += 1) selected[i].nextAt = 0;
+    // Keep attempts and every other session's retry deadline unchanged.
+    saveQueue();
+    const before = sentCount;
+    await kickDrain(sessionId);
+    const after = recordsStore().find(sessionId);
+    if (!after) return { ok: true, sent: sentCount - before, queueCount: queue.length };
+    return Object.assign({ ok: true, sent: sentCount - before, queueCount: queue.length }, after);
   }
 
   function statusBody(mode, sent) {
@@ -981,6 +1275,7 @@ function createGcal(deps) {
     if (mode !== 'live') return statusBody(mode, 0);
     try {
       for (let i = 0; i < queue.length; i += 1) queue[i].nextAt = 0;
+      disarm();
       saveQueue();
       const before = sentCount;
       await kickDrain();
@@ -1029,8 +1324,19 @@ function createGcal(deps) {
       ctx = passed;
       creds = null;
       reloadConfig();
+      records = createRecordStore({ dir: ctx && ctx.dataDir ? ctx.dataDir : '' });
+      records.load();
       readState();
       readQueue();
+      if (last && last.sessionId && last.eventId && !queue.some((item) => item.sessionId === last.sessionId)) {
+        updateRecord(last.sessionId, 'sent', last.eventId, null, false);
+      }
+      // Existing queues from before the per-session snapshot are still valid;
+      // rebuild only their bounded, secret-free pending rows without emitting
+      // a second notification during startup.
+      for (let i = 0; i < queue.length; i += 1) {
+        queueRecordState(queue[i], 'pending', null, false);
+      }
       if (currentMode() === 'live' && queue.length) await kickDrain();
     });
     chain = job.then(() => {}, () => {});
@@ -1066,7 +1372,11 @@ function createGcal(deps) {
     health: health,
     actions: {
       getStatus: getStatus,
-      flushQueue: flushQueue
+      flushQueue: flushQueue,
+      getRecords: getRecords,
+      retrySession: retrySession,
+      getSettings: getSettings,
+      setSettings: setSettings
     }
   };
 }

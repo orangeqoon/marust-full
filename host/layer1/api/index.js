@@ -33,6 +33,7 @@ const { THEME_DEFAULTS } = require('../data-plugins');
 const { CHANGED_EVENT, isMode, readModesDocument, explainMode, explainDefault, fileView, setPluginMode, setDefaultMode, missingRequires, auditToken, MODE_KEY_RE, idOfModeKey, idOfLegacyId } = require('../modes');
 const { createSettingsExport } = require('../settings-export');
 const { createMigrationBundle } = require('../migration-bundle');
+const { createStreamKeyVault } = require('../stream-key-vault');
 const nsList = require('./ns');
 const { PROTOCOLS, IPC_PERMISSIONS, EXT_WRITE, INTERNAL_READS, CHAT_WRITE, PERMISSIONS, asObject, withoutSecrets, validateParams } = require('./rules');
 
@@ -45,6 +46,7 @@ function withRun(method, run) {
   return {
     permission: spec.permission,
     windowOnly: spec.windowOnly === true,
+    allowNative: spec.allowNative === true,
     devOnly: spec.devOnly === true,
     noApproval: spec.noApproval === true,
     featurePlugin: typeof spec.featurePlugin === 'string' ? spec.featurePlugin : '',
@@ -79,7 +81,7 @@ function plainCtx(ctx, granted) {
     clientId: ctx && typeof ctx.clientId === 'string' ? ctx.clientId : '',
     kind: ctx && typeof ctx.kind === 'string' ? ctx.kind : '',
     requiresApproval: !!(ctx && ctx.requiresApproval),
-    // 予約の自動送信（hub.fanoutReserved）を呼んでよいと本体の登録簿が認めた内蔵プラグインの呼び出しだけ true（外の端末は付けられない）
+    // 予約の自動送信（hub.fanoutReserved）を呼んでよいと本体の登録簿が認めたプラグインの呼び出しだけ true（外の端末は付けられない）
     titleReserved: !!(ctx && ctx.kind === 'plugin' && ctx.titleReserved === true)
   };
 }
@@ -191,6 +193,10 @@ function createApi(deps) {
       } catch (_) {}
     } else if (!bound) {
       keyTail = '';
+    }
+    if (!keyTail && row.id !== 'obs-main') {
+      const meta = createStreamKeyVault(src.secrets).getMeta({ destinationId: row.id, targetId: bound && bound.targetId });
+      if (meta.inVault && meta.keyTail) keyTail = meta.keyTail;
     }
     const out = {
       id: row.id,
@@ -1168,7 +1174,9 @@ function createApi(deps) {
       return { ok: false, error: 'forbidden' };
     }
     if (granted.indexOf(row.permission) === -1) return { ok: false, error: 'forbidden' };
-    if (row.windowOnly && (!ctx || ctx.clientId !== WINDOW_ID)) return { ok: false, error: 'forbidden' };
+    const isWindowCaller = !!(ctx && ctx.clientId === WINDOW_ID);
+    const isNativeCaller = !!(row.allowNative && ctx && ctx.kind === 'native' && ctx.requiresApproval !== true);
+    if (row.windowOnly && !isWindowCaller && !isNativeCaller) return { ok: false, error: 'forbidden' };
     const problem = validateParams(row.params, params);
     if (problem) return { ok: false, error: problem };
     if (!devModeOn() && (row.devOnly === true
@@ -1219,6 +1227,8 @@ function createApi(deps) {
     const row = table[name];
     if (!row || rowHidden(row)) return { ok: false, error: 'unknown-method' };
     const granted = ctx && Array.isArray(ctx.permissions) ? ctx.permissions : IPC_PERMISSIONS.slice();
+    const perf = src.performanceMetrics;
+    const perfToken = perf && typeof perf.begin === 'function' ? perf.begin(name) : null;
     let result;
     try {
       result = await dispatch(name, row, params, ctx, granted);
@@ -1226,6 +1236,8 @@ function createApi(deps) {
       result = { ok: false, error: 'failed' };
     }
     record(name, row, params, ctx, result);
+    if (result && result.pending === true && src.bus) src.bus.publish('approval.requested', {}, { source: '#core' });
+    if (perfToken && typeof perf.end === 'function') perf.end(perfToken);
     return result;
   }
 

@@ -1,6 +1,15 @@
-# marust — simulcast control app for OBS
+# marust — Full Edition (`v0.3.1`, simulcast control app for OBS)
 
 > **The user interface is in Japanese only.** This page is a short English overview. Screens, buttons and messages are Japanese; an English UI is not planned. The detailed guide ([docs/GUIDE.md](docs/GUIDE.md)) is also Japanese. The main README is [README.md](README.md) (Japanese).
+
+## Full Edition (`v0.3.1` / 51 plugins)
+This repository (`orangeqoon/marust-full`) bundles the marust core together with **51 public plugins** (11 streaming sites, voice control, scene sync, OBS start sync, raid auto-comment, timer/calendar, thumbnail right-click integration, etc.).
+
+Key highlights since `v0.2.6`:
+- **11 streaming sites**: added **VK Live (`vk`)** alongside Niconico, YouTube, Twitch, Kick, TwitCasting, FC2, Rumble, SOOP, Picarto, and kukulu.
+- **Self-contained voice control pipeline**: `voice-chrome-stt` (Chrome Web Speech API) → `voice-inlet` → `voice-obs-control` / `voice-app-control` / `voice-display-brightness` (no external YukaKone required; optional bridge available).
+- **OBS start sync & Twitch 48h auto-recovery** (`obs-start-sync` v0.4.1, `raid-twitch` v0.1.6 `suppressNext`, `raid-auto-comment` v0.1.2 EventSub `stream.offline`).
+- **Additional automation plugins**: `scene-stream-gate`, `scene-title-sync`, `scene-title-editor`, `kick-raid-auto-comment`, `music-link-reply`, `thumbnail`.
 
 marust ("maru-suto") is a Windows desktop app that makes it easier for streamers in Japan to **stream from OBS to several sites at once** (YouTube, Niconico Live, Twitch and others); it starts, stops and monitors them from one screen. Japanese sites come first, overseas sites later; the major overseas sites (YouTube and Twitch stable, Kick and others experimental) are already covered. It does not send video itself: OBS sends the video, using a modified `obs-multi-rtmp` plugin that is distributed separately. marust controls the destinations, titles and categories around it. Stopping marust does not stop the stream.
 

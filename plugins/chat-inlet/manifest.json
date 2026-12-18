@@ -14,7 +14,7 @@
       "chat.message"
     ]
   },
-  "version": "1.0.0",
+  "version": "1.2.1",
   "tier": "standard",
   "manifestVersion": 2,
   "runtime": "inproc",
@@ -24,11 +24,15 @@
   "audience": "public",
   "stability": "stable",
   "provides": [
-    "chat.inlet@1"
+    "chat.inlet@1", "ui.panel@1"
   ],
+  "api": {"namespaces":["onecomme"]},
+  "actions": {"getStatus":"read"},
+  "panels": [{"name":"main","title":"わんコメ連携","file":"ui/panel.html","menu":{"key":"onecomme","title":"わんコメ連携","in":"tools","order":44}}],
+  "ui": {"relay":["clients.beginPairing","onecomme.claim","onecomme.complete"],"slots":[{"slot":"home.top","title":"わんコメ自動接続","file":"ui/auto.html"}]},
   "coreApi": 2,
   "needs": [
     "events.emit",
-    "pluginStates"
+    "pluginStates", "api.register"
   ]
 }
