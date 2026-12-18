@@ -19,7 +19,7 @@
     "test:l11b": "node test/l11b-login-column.test.js",
     "start:app": "electron .",
     "start:headless": "electron . --headless",
-    "build": "node cli/bundle-obs-plugin.js && electron-packager . marust --platform=win32 --arch=x64 --out=dist --overwrite --executable-name=marust --app-version=0.3.1 --icon=assets/icon.ico --ignore=/test --ignore=/docs --ignore=/types --ignore=/tsconfig.json --ignore=/dev-state --ignore=/.git --ignore=\"^/plugins$\" --ignore=\"^/plugins/\" --ignore=/plugins-author --ignore=/dist-author --ignore=/dist-core --ignore=/dist-plugins --ignore=/dist-author-next --ignore=/vendor-obs-plugin --extra-resource=vendor-obs-plugin && node cli/pack-plugins.js --set dist/marust-win32-x64/plugins",
+    "build": "node cli/build-edition.js",
     "build:core": "node cli/build-core.js",
     "pack:plugins": "node cli/pack-plugins.js",
     "test:security": "node --test test/security/api-permissions.test.js && node --test test/security/plugins.test.js && node --test test/security/transport.test.js && node --test test/security/xss.test.js && node --test test/security/logs.test.js && node --test test/security/gateway.test.js && node --test test/security/paths.test.js",
@@ -42,5 +42,7 @@
     "obs-websocket-js": "^5.0.8",
     "ws": "^8.22.0",
     "yauzl": "3.4.0"
-  }
+  },
+  "marustEdition": "full",
+  "marustPluginCount": 51
 }

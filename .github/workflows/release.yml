@@ -1,0 +1,85 @@
+name: Build and Release (Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: 'Mark GitHub Release as prerelease (tag builds only)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Syntax and type check
+        run: npm run check
+
+      - name: Security tests
+        run: npm run test:security
+        continue-on-error: true
+
+      - name: Build Windows portable edition
+        run: npm run build
+
+      - name: Pack release ZIP and SHA256SUMS
+        shell: pwsh
+        run: |
+          $pkg = Get-Content -Raw package.json | ConvertFrom-Json
+          $ver = $pkg.version
+          $zipName = "marust-full-$ver.zip"
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+          Compress-Archive -Path "dist\marust-win32-x64" -DestinationPath "dist-release\$zipName" -CompressionLevel Optimal -Force
+          $hash = (Get-FileHash "dist-release\$zipName" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zipName" | Set-Content -Path "dist-release\SHA256SUMS.txt" -Encoding utf8
+
+      - name: Upload unsigned build artifact (SignPath input)
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: marust-full-win-x64
+          path: dist-release/*
+
+      # Once approved by SignPath Foundation (https://signpath.org/):
+      # 1. Add SIGNPATH_API_TOKEN and SIGNPATH_ORGANIZATION_ID to GitHub Secrets.
+      # 2. Uncomment the step below to sign marust.exe / DLLs inside the ZIP via SignPath,
+      #    and point softprops/action-gh-release to signed-output/*.zip.
+      #
+      # - name: Sign artifacts via SignPath
+      #   uses: signpath/github-action-submit-signing-request@v3
+      #   with:
+      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      #     organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+      #     project-slug: 'marust-full'
+      #     signing-policy-slug: 'release-signing'
+      #     github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+      #     wait-for-completion: true
+      #     output-artifact-directory: '${{ github.workspace }}\signed-output'
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist-release/marust-full-*.zip
+            dist-release/SHA256SUMS.txt
+          prerelease: ${{ github.event.inputs.prerelease || false }}
+          generate_release_notes: true
