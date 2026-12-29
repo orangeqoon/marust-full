@@ -406,3 +406,46 @@ test('notifyTwitchOffline triggers immediate reconnect when OBS is streaming and
 
   await plugin.destroy();
 });
+
+test('executeTwitchReconnect records lastError when engine.start fails repeatedly', async () => {
+  let now = 1000000;
+  const targets = [
+    { id: 'main', main: true, site: 'twitch', enabled: true, linked: true, destinationId: 'obs-main', state: 'live' }
+  ];
+  const mock = makeMockCtx({ streaming: true, targets });
+  const baseCall = mock.ctx.api.call;
+  mock.ctx.api.call = async (method, params) => {
+    if (method === 'engine.stop') {
+      mock.apiCalls.push({ method, params });
+      mock.setStreaming(false);
+      return { ok: true };
+    }
+    if (method === 'engine.start') {
+      mock.apiCalls.push({ method, params });
+      return { ok: false, error: 'stopping' };
+    }
+    if (method === 'plugin.raid-twitch.suppressNext') return { ok: true };
+    return baseCall(method, params);
+  };
+
+  const plugin = createObsStartSync({
+    pollIntervalMs: 1000,
+    twitchStartupGraceMs: 0,
+    twitchCooldownMs: 60000,
+    stopWaitStepMs: 5,
+    stopWaitTimeoutMs: 50,
+    retryDelayMs: 1,
+    now: () => { now += 100; return now; }
+  });
+  await plugin.load(mock.ctx);
+  await plugin.start();
+
+  const res = await plugin.actions.notifyTwitchOffline();
+  assert.equal(res.ok, false);
+  assert.equal(res.error, 'stopping');
+  assert.equal(mock.apiCalls.filter((c) => c.method === 'engine.start' && c.params.id === 'main').length, 5);
+  const st = await plugin.actions.getStatus();
+  assert.equal(st.state.history[0].error, 'stopping');
+
+  await plugin.destroy();
+});

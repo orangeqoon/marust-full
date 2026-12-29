@@ -125,8 +125,14 @@ function createContext(S) {
 
   let stoppingActive = false;
   if (opts && opts.bus && typeof opts.bus.subscribe === 'function') {
-    opts.bus.subscribe(EVENTS.STREAM_STOPPING, () => { stoppingActive = true; });
+    opts.bus.subscribe(EVENTS.STREAM_STOPPING, (payload) => {
+      // obs-local emits STREAM_STOPPING with reason='obs' on OBS_WEBSOCKET_OUTPUT_STOPPING
+      // without a matching BROADCAST_STOPPED event, so only host/emergency stops lock here.
+      if (payload && payload.reason === 'obs') return;
+      stoppingActive = true;
+    });
     opts.bus.subscribe(EVENTS.BROADCAST_STOPPED, () => { stoppingActive = false; });
+    opts.bus.subscribe(EVENTS.BROADCAST_STARTED, () => { stoppingActive = false; });
   }
 
   function isStoppingNow() {

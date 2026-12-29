@@ -12,7 +12,7 @@
   - `ui-standard`: ポップアウト窓のピン留め・ゴースト状態の永続化。
   - `fc2`: 認証更新（`auth.updated`）後の自動リトライ対応。
   - `youtube`: 枠切替のギャップ調整・403 理由保持・リセットループ防止。
-  - `host/core`・`host/layer1`: 配信操作調停（停止優先・`generation` 管理・開始中 `stopAll` 競合補償）および `fanout-gate` 整理。
+  - `host/core`・`host/layer1`: 配信操作調停（停止優先・`generation` 管理・開始中 `stopAll` 競合補償）・`fanout-gate` 整理、および OBS 単発停止（`reason: "obs"`）で `stoppingActive` が固着しないよう修正（`obs-start-sync` の再接続失敗時 `error` 記録も追加）。
 
 ## 利用上の注意
 

@@ -417,21 +417,29 @@ function createObsStartSync(options = {}) {
       if (!ctx || expectedGen !== generation) return { ok: false, error: 'reloaded' };
 
       let ok = false;
+      let lastError = '';
       for (let attempt = 0; attempt < 5; attempt += 1) {
         if (!ctx || expectedGen !== generation) return { ok: false, error: 'reloaded' };
-        const startRes = await ctx.api.call('engine.start', { id: mainTarget.id });
+        let startRes;
+        try {
+          startRes = await ctx.api.call('engine.start', { id: mainTarget.id });
+        } catch (err) {
+          startRes = { ok: false, error: err && err.message ? err.message : String(err) };
+        }
         if (startRes && startRes.ok === true) {
           ok = true;
+          lastError = '';
           break;
         }
+        lastError = startRes && startRes.error ? String(startRes.error) : 'unknown';
         await new Promise((r) => setTimeout(r, Math.max(retryDelayMs, 500)));
       }
       if (ok) {
         twitchMainStartedAt = nowFn();
       }
-      log(ok ? 'info' : 'warn', `obs-start-sync: ${reason} target=${mainTarget.id} ok=${ok}`);
-      record(ok ? 'twitch-main-reconnect' : 'error', reason, { targetId: mainTarget.id, ok });
-      return { ok, targetId: mainTarget.id, reason };
+      log(ok ? 'info' : 'warn', `obs-start-sync: ${reason} target=${mainTarget.id} ok=${ok}${lastError ? ` error=${lastError}` : ''}`);
+      record(ok ? 'twitch-main-reconnect' : 'error', reason, ok ? { targetId: mainTarget.id, ok } : { targetId: mainTarget.id, ok, error: lastError });
+      return ok ? { ok, targetId: mainTarget.id, reason } : { ok, targetId: mainTarget.id, reason, error: lastError };
     } catch (err) {
       log('warn', `obs-start-sync: ${reason} error: ${err && err.message ? err.message : String(err)}`);
       record('error', reason, { targetId: mainTarget.id, ok: false });
