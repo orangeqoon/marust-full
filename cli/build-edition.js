@@ -50,7 +50,7 @@ async function main() {
       /^\/tsconfig\.json$/, /^\/dev-state(\/|$)/, /^\/\.git(\/|$)/, /^\/\.github(\/|$)/,
       /^\/plugins(\/|$)/, /^\/plugins-author(\/|$)/,
       /^\/dist(\/|$)/, /^\/dist-author(\/|$)/, /^\/dist-core(\/|$)/,
-      /^\/dist-plugins(\/|$)/, /^\/dist-author-next(\/|$)/,
+      /^\/dist-plugins(\/|$)/, /^\/dist-release(\/|$)/, /^\/dist-author-next(\/|$)/,
       /^\/vendor-obs-plugin(\/|$)/
     ],
     afterCopy: [(buildPath, _version, _platform, _arch, done) => {
