@@ -292,3 +292,40 @@ test('stt-server: debounces interim forwarding with isInterim=true and cancels p
     await srv.stop();
   }
 });
+
+test('stt-server: logs diag events with appropriate level and fields', async () => {
+  const logs = [];
+  const srv = createSttServer({
+    port: 18806,
+    logger: (level, message) => logs.push({ level, message })
+  });
+
+  await srv.start(18806);
+  try {
+    srv._handleWsMessageForTest(JSON.stringify({
+      type: 'diag',
+      event: 'started',
+      rawTrack: true,
+      gapMs: 312.4
+    }));
+    srv._handleWsMessageForTest(JSON.stringify({
+      type: 'diag',
+      event: 'recovered',
+      reason: 'stuck-starting',
+      count: 1,
+      idleMs: 8500
+    }));
+    srv._handleWsMessageForTest(JSON.stringify({
+      type: 'diag',
+      event: 'track-fallback',
+      reason: 'stalled',
+      count: 2
+    }));
+
+    assert.ok(logs.some((l) => l.level === 'info' && l.message.includes('[STT:diag] started') && l.message.includes('rawTrack=true') && l.message.includes('gapMs=312')));
+    assert.ok(logs.some((l) => l.level === 'warn' && l.message.includes('[STT:diag] recovered') && l.message.includes('reason=stuck-starting') && l.message.includes('count=1')));
+    assert.ok(logs.some((l) => l.level === 'warn' && l.message.includes('[STT:diag] track-fallback') && l.message.includes('reason=stalled') && l.message.includes('count=2')));
+  } finally {
+    await srv.stop();
+  }
+});

@@ -5,7 +5,7 @@
   "tags": [
     "Googleカレンダー"
   ],
-  "version": "1.2.8",
+  "version": "1.2.9",
   "tier": "advanced",
   "manifestVersion": 2,
   "runtime": "inproc",

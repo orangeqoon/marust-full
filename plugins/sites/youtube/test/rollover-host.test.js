@@ -42,7 +42,7 @@ function fixture(t, initial) {
     }
   } };
   const options = { getContext: () => context, getClient: () => client, getDestination: () => ({ id: destination }),
-    getStreamId: () => stream, getBroadcastId: () => broadcast, now: () => 200,
+    getStreamId: () => stream, getBroadcastId: () => broadcast, now: () => 200, startDelayMs: 0,
     onAttempt: () => calls.push('attempt'), onCreated: id => calls.push(['created', id]) };
   return { options, host: createRolloverHost(options), calls, writes, observed, client, context, file, dir,
     lease: { isCurrent: () => current }, retire: () => { current = false; }, replace: () => { context = { ...context }; },
@@ -285,4 +285,22 @@ test('chat notice failure never blocks rollover completion', async t => {
   const result = await f.host.run({}, f.lease);
   assert.equal(result.ok, true);
   assert.deepEqual(f.writes.map(w => w[0]), ['create', 'bind', 'sendChat-fail', 'stop', 'complete', 'start']);
+});
+
+test('rollover waits for the remaining startDelayMs after stop before starting OBS output', async t => {
+  const f = fixture(t);
+  let clock = 1000;
+  const slept = [];
+  f.options.now = () => clock;
+  f.options.startDelayMs = 10000;
+  f.options.sleep = async ms => { slept.push(ms); clock += ms; };
+  const originalControl = f.context.outputs.control;
+  f.context.outputs.control = async args => {
+    if (args.action === 'stop') clock = 3500;
+    return originalControl(args);
+  };
+  const result = await createRolloverHost(f.options).run({}, f.lease);
+  assert.equal(result.ok, true);
+  assert.deepEqual(slept, [10000]);
+  assert.deepEqual(f.writes.map(w => w[0]), ['create', 'bind', 'stop', 'complete', 'start']);
 });

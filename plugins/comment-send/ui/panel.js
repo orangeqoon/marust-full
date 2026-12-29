@@ -7,7 +7,7 @@
 
 var SITE_LABELS = {
   twitch: 'Twitch', youtube: 'YouTube', twitcasting: 'ツイキャス', niconico: 'ニコニコ', kick: 'Kick',
-  fc2: 'FC2', kukulu: 'kukulu', picarto: 'Picarto', rumble: 'Rumble', soop: 'SOOP'
+  fc2: 'FC2', kukulu: 'kukulu', picarto: 'Picarto', rumble: 'Rumble', soop: 'SOOP', whowatch: 'ふわっち'
 };
 var panelActive = true;
 var ENABLE_ERRORS = {

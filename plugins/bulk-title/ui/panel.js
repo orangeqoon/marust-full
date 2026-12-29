@@ -56,9 +56,10 @@ var SITE_LABELS = {
   kukulu: 'KukuluLive',
   picarto: 'Picarto',
   rumble: 'Rumble',
-  vk: 'VK Live'
+  vk: 'VK Live',
+  whowatch: 'ふわっち'
 };
-var SITE_ORDER = ['youtube', 'twitch', 'kick', 'twitcasting', 'niconico', 'fc2', 'soop', 'kukulu', 'picarto', 'rumble', 'vk'];
+var SITE_ORDER = ['youtube', 'twitch', 'kick', 'twitcasting', 'niconico', 'fc2', 'soop', 'kukulu', 'picarto', 'rumble', 'vk', 'whowatch'];
 var SITE_DASHBOARDS = {
   fc2: { url: 'https://live.fc2.com/', label: '🌐 FC2 Liveを開く', title: 'FC2 Live管理画面を開くと丸スト拡張機能がCookieを自動転送します' },
   kick: { url: 'https://kick.com/dashboard/stream', label: '🌐 Kick管理画面', title: 'Kickの配信管理画面を開きます' },
@@ -70,7 +71,8 @@ var SITE_DASHBOARDS = {
   twitcasting: { url: 'https://twitcasting.tv/', label: '🌐 ツイキャスを開く', title: 'ツイキャスを開いてログインすると丸スト拡張機能がCookieを自動転送します' },
   kukulu: { url: 'https://kukulu.erinn.biz/', label: '🌐 KukuluLiveを開く', title: 'KukuluLiveを開いてログイン状態を確認します' },
   rumble: { url: 'https://rumble.com/account/livestream', label: '🌐 Rumble管理画面', title: 'Rumble配信管理画面を開きます' },
-  vk: { url: 'https://live.vkvideo.ru/', label: '🌐 VK Liveを開く', title: 'VK Liveを開いてログインすると丸スト拡張機能がCookieを自動転送します' }
+  vk: { url: 'https://live.vkvideo.ru/', label: '🌐 VK Liveを開く', title: 'VK Liveを開いてログインすると丸スト拡張機能がCookieを自動転送します' },
+  whowatch: { url: 'https://whowatch.tv/publish', label: '🌐 ふわっち配信画面', title: 'ふわっちの配信画面を開きます' }
 };
 
 var lastHubPlugins = [];

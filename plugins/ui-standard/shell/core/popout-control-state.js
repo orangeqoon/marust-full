@@ -21,4 +21,5 @@ function createPopoutControlState(storage) {
   }
   return {attach:attach,remember:remember,ready:function(target){var r=records.get(target);return r?r.ready:Promise.resolve();}};
 }
+if(typeof window!=='undefined')window.createPopoutControlState=createPopoutControlState;
 if(typeof module!=='undefined'&&module.exports)module.exports={createPopoutControlState:createPopoutControlState};

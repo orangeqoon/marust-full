@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <script src="panel-state.js"></script>
+  <meta charset="utf-8">
+  <title>ふわっち</title>
+  <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+  <h1>ふわっち</h1>
+  <p id="status-msg" role="status">設定を読み込んでいます…</p>
+  <p id="clamp-msg" aria-live="polite"></p>
+  <p>初期状態を規定値（上限）で固定しています。変更できるのは上限値以下のみです。映像送信とは別に、ふわっちWeb画面側の「配信する」操作も必要です。</p>
+
+  <form id="policy-form">
+    <dl>
+      <dt><label for="videoEncoder">映像エンコーダ</label></dt>
+      <dd>
+        <select id="videoEncoder">
+          <option value="obs_nvenc_h264_tex">NVENC (H.264)</option>
+          <option value="obs_x264">x264 (CPU)</option>
+        </select>
+      </dd>
+      <dt><label for="width">幅 (上限 1280)</label></dt>
+      <dd><input id="width" type="number" min="320" max="1280" step="2" value="1280"></dd>
+      <dt><label for="height">高さ (上限 720)</label></dt>
+      <dd><input id="height" type="number" min="180" max="720" step="2" value="720"></dd>
+      <dt><label for="fps">FPS (上限 20)</label></dt>
+      <dd><input id="fps" type="number" min="10" max="20" step="1" value="20"></dd>
+      <dt><label for="bitrateKbps">映像ビットレート kbps (上限 1800)</label></dt>
+      <dd><input id="bitrateKbps" type="number" min="300" max="1800" step="50" value="1800"></dd>
+      <dt>キーフレーム / レート制御 / Bフレーム</dt>
+      <dd>2秒 / CBR / 0（固定）</dd>
+      <dt><label for="audioBitrateKbps">音声ビットレート kbps (上限 192)</label></dt>
+      <dd><input id="audioBitrateKbps" type="number" min="64" max="192" step="16" value="192"></dd>
+    </dl>
+    <p class="actions">
+      <button id="save-btn" type="submit">保存（上限で制限）</button>
+      <button id="reset-btn" type="button">規定値に戻す</button>
+      <button id="open-login" type="button">ふわっちを開く</button>
+    </p>
+  </form>
+
+  <section style="margin-top:16px;padding-top:12px;border-top:1px solid #444;">
+    <h2>配信枠開始（ブラウザ常駐ゼロ）</h2>
+    <p id="slot-status" role="status">枠設定を読み込んでいます…</p>
+    <form id="slot-form">
+      <dl>
+        <dt><label for="slotLiveType">配信モード</label></dt>
+        <dd>
+          <select id="slotLiveType">
+            <option value="MOVIE">通常（映像 / 配信ソフト）</option>
+            <option value="GAME">ゲーム</option>
+          </select>
+        </dd>
+        <dt><label for="slotGameSearch">ゲーム検索 / 選択</label></dt>
+        <dd>
+          <input id="slotGameSearch" type="text" placeholder="タイトル・かなで絞り込み">
+          <button id="slot-games-load-btn" type="button">一覧読込</button>
+          <br>
+          <select id="slotGameSelect"><option value="0">（未選択）</option></select>
+          <br>
+          <input id="slotGameTitleName" type="text" maxlength="100" placeholder="その他タイトル時のみ自由入力" hidden>
+          <p class="hint">ゲーム配信時は必ず「ゲーム」モードと正しいタイトルを選んでください（誤設定は規制対象・一部タイトルはアイテム制限あり）。</p>
+        </dd>
+        <dt><label for="slotTitle">タイトル（上限30文字・英語末尾を自動カット）</label></dt>
+        <dd><input id="slotTitle" type="text" maxlength="100" value="ラクガキ"></dd>
+        <dt><label for="slotCategoryId">カテゴリID</label></dt>
+        <dd><input id="slotCategoryId" type="number" min="1" max="999999" value="156"></dd>
+        <dt><label for="slotTags">タグ（カンマ区切り）</label></dt>
+        <dd><input id="slotTags" type="text" maxlength="200" value="雑談,顔出し"></dd>
+        <dt><label for="slotLiveStyle">配信スタイルID</label></dt>
+        <dd><input id="slotLiveStyle" type="number" min="0" max="99" value="4"></dd>
+        <dt><label for="slotTelop">一言コメント</label></dt>
+        <dd><input id="slotTelop" type="text" maxlength="100" value=""></dd>
+        <dt><label for="slotAutoStartOnObs">OBS 開始連動</label></dt>
+        <dd><label><input id="slotAutoStartOnObs" type="checkbox" checked> OBS で配信を開始したら自動で枠を作成する（既に枠がある場合は二重作成しない）</label></dd>
+        <dt><label for="slotAutoRestart">自動再開</label></dt>
+        <dd><label><input id="slotAutoRestart" type="checkbox"> 配信終了時に自動で新しく枠を立てて再開する（OBS 送信中のみ・手動終了時は停止）</label></dd>
+        <dt><label for="slotAutoSwitchGameMode">ゲームカテゴリ自動切替</label></dt>
+        <dd><label><input id="slotAutoSwitchGameMode" type="checkbox" checked> カテゴリがゲーム系になったら自動で「ゲーム」モードへ切替（一覧に無いゲームは「その他」自由入力・必要時は確認なしで枠を作り直す）</label></dd>
+      </dl>
+      <p class="actions">
+        <button id="slot-save-btn" type="submit">枠設定を保存</button>
+        <button id="slot-publish-btn" type="button">ふわっち枠を開始</button>
+        <button id="slot-update-game-btn" type="button">配信中のゲーム変更</button>
+        <button id="slot-end-btn" type="button">枠を終了</button>
+      </p>
+    </form>
+  </section>
+
+  <section style="margin-top:16px;padding-top:12px;border-top:1px solid #444;">
+    <h2>ライブID連携（タイトル・サムネ・コメント・終了共通）</h2>
+    <p id="live-sync-status" role="status">ライブID未確認</p>
+    <dl>
+      <dt><label for="userPath">ユーザーID / プロフィールURL</label></dt>
+      <dd><input id="userPath" type="text" placeholder="w:orangeqoon またはプロフィールURL"></dd>
+      <dt><label for="activeLiveId">ライブID / 視聴URL</label></dt>
+      <dd><input id="activeLiveId" type="text" placeholder="78735019 または視聴URL"></dd>
+    </dl>
+    <p class="actions">
+      <button id="sync-live-btn" type="button">現在の枠IDを同期</button>
+      <button id="apply-live-btn" type="button">IDを反映</button>
+    </p>
+  </section>
+
+  <script src="theme-apply.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>

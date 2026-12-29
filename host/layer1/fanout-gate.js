@@ -34,26 +34,10 @@ function createFanoutReserved(deps) {
     const shadow = summary && summary.shadow ? summary.shadow : 0;
     if (live + shadow === 0) return note(false, 'legacy');
     const liveIds = listOf(summary.liveIds);
-    let reserved = true;
-    let missing = [];
-    if (live > 0) {
-      const view = d.getReservation();
-      if (!view || view.ack !== true) {
-        reserved = false;
-        missing = liveIds;
-      } else if (view.liveIds == null) {
-        // 旧い確認（送り先の控えが無い）。今の live を、確認したときの live として 1 回だけ採用する
-        try { d.setReservation(liveIds); } catch (_) { /* 書けなくても今回の判定は通す */ }
-      } else {
-        missing = liveIds.filter(function (id) { return view.liveIds.indexOf(id) === -1; });
-        reserved = missing.length === 0;
-      }
-    }
-    // 予約外の live が増えている。ホームの知らせ（hub.getState の timerFanout）から、画面でもう一度確認すると予約が書き直される
-    if (!reserved) return note(false, 'needs-ack', missing);
+    // ユーザー方針により送信直前の確認ロック（needs-ack）は無効化。今の live をそのまま通す。
     let done;
     try {
-      done = await d.fanout({ title: title, category: category, confirmed: reserved, allowedLiveIds: liveIds });
+      done = await d.fanout({ title: title, category: category, confirmed: true, allowedLiveIds: liveIds });
     } catch (_) {
       return note(false, 'failed');
     }

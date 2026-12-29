@@ -1,0 +1,185 @@
+{
+  "id": "whowatch",
+  "name": "ふわっち",
+  "category": "destination",
+  "version": "0.1.0",
+  "tier": "standard",
+  "manifestVersion": 2,
+  "runtime": "inproc",
+  "secrets": [
+    "cookies.whowatch-main",
+    "capture.whowatch-main.whowatch-http"
+  ],
+  "roles": {
+    "site": {
+      "main": "site.js",
+      "provides": [
+        "stream.site@1",
+        "ui.panel@1"
+      ],
+      "defaultMode": "live",
+      "actions": {
+        "getStatus": "read",
+        "getEncoderPolicy": "read",
+        "getCapturedRequest": "read",
+        "setEncoderPolicy": "write",
+        "resetEncoderPolicy": "write",
+        "setActiveLiveId": "write",
+        "syncLiveId": "write",
+        "updateTitle": "write",
+        "updateGameTitle": "write",
+        "uploadSnapshot": "write",
+        "sendComment": "write",
+        "openLogin": "write"
+      },
+      "panels": [
+        {
+          "name": "status",
+          "title": "ふわっち",
+          "file": "ui/panel.html"
+        }
+      ],
+      "secrets": [
+        "cookies.whowatch-main",
+        "capture.whowatch-main.whowatch-http"
+      ],
+      "needs": [
+        "api.call",
+        "peers",
+        "secrets",
+        "storage",
+        "external.open"
+      ],
+      "peers": {
+        "methods": [
+          "switchModeAndRestart"
+        ]
+      },
+      "api": {
+        "calls": [
+          "engine.listTargets",
+          "engine.getEncoderConfig",
+          "engine.setEncoderConfig"
+        ]
+      },
+      "external": {
+        "hosts": [
+          "whowatch.tv",
+          "api.whowatch.tv"
+        ]
+      }
+    },
+    "slot": {
+      "main": "slot.js",
+      "provides": [
+        "stream.slot@1"
+      ],
+      "defaultMode": "shadow",
+      "secrets": [
+        "cookies.whowatch-main",
+        "capture.whowatch-main.whowatch-http"
+      ],
+      "actions": {
+        "getSlotStatus": "read",
+        "saveSlotConfig": "write",
+        "setActiveLiveId": "write",
+        "syncLiveId": "write",
+        "getGameTitles": "read",
+        "publishNow": "write",
+        "endNow": "write",
+        "switchModeAndRestart": "write"
+      },
+      "needs": [
+        "api.call",
+        "obs.events",
+        "obs.read",
+        "peers",
+        "secrets",
+        "storage"
+      ],
+      "peers": {
+        "methods": [
+          "getStatus",
+          "setActiveLiveId"
+        ]
+      },
+      "api": {
+        "calls": [
+          "engine.listTargets"
+        ]
+      },
+      "external": {
+        "hosts": [
+          "api.whowatch.tv",
+          "127.0.0.1"
+        ]
+      }
+    },
+    "sink": {
+      "name": "ふわっち送信",
+      "main": "sink.js",
+      "provides": [
+        "chat.sink@1"
+      ],
+      "defaultMode": "shadow",
+      "secrets": [
+        "cookies.whowatch-main",
+        "capture.whowatch-main.whowatch-http"
+      ],
+      "actions": {
+        "getStatus": "read"
+      },
+      "needs": [
+        "peers",
+        "secrets",
+        "storage"
+      ],
+      "peers": {
+        "methods": [
+          "getStatus",
+          "getSlotStatus"
+        ]
+      },
+      "external": {
+        "hosts": [
+          "api.whowatch.tv"
+        ]
+      }
+    }
+  },
+  "audience": "public",
+  "stability": "experimental",
+  "site": {
+    "id": "whowatch",
+    "name": "ふわっち",
+    "order": 12,
+    "tier": "extra",
+    "ingest": [
+      {
+        "label": "ふわっち（配信ソフト・旧方式）",
+        "url": "rtmp://live.whowatch.tv/live/",
+        "helpUrl": "https://whowatch.tv/help/encoder"
+      }
+    ],
+    "keyHelpUrl": "https://whowatch.tv/help/encoder",
+    "addHint": "初期設定・上限値: 1280×720 / 20fps / CBR 1800kbps / キーフレーム2秒 / Bフレーム0 / AAC 192kbps。メインの4000kbps設定は使わず、OBSの個別エンコーダで設定してください。ふわっちWeb画面側の「配信する」操作も必要です。",
+    "tosUrl": null,
+    "login": {
+      "type": "cookie",
+      "needed": "optional",
+      "for": [
+        "枠開始",
+        "枠終了",
+        "タイトル",
+        "サムネイル",
+        "コメント"
+      ]
+    },
+    "autoSlot": true,
+    "apiHosts": [
+      "api.whowatch.tv",
+      "whowatch.tv"
+    ]
+  },
+  "coreApi": 2
+}

@@ -11,6 +11,7 @@
   "tier": "advanced",
   "kind": "integration",
   "runtime": "inproc",
+  "main": "index.js",
   "defaultMode": "legacy",
   "configSchema": "config.json",
   "needs": [

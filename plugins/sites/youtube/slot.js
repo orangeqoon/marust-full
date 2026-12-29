@@ -576,6 +576,8 @@ function createSlotYoutube(deps) {
       getContext: () => ctx, getClient: youtube, getDestination: youtubeDestination,
       getStreamId: () => config.streamId || timing.streamId,
       getBroadcastId: () => view.broadcastId || timing.broadcastId, now: nowMs,
+      ...(typeof options.sleep === 'function' ? { sleep: options.sleep } : {}),
+      ...(Number.isInteger(options.startDelayMs) ? { startDelayMs: options.startDelayMs } : {}),
       onAttempt: () => { usage.switches += 1; saveUsage(); },
       onCreated: () => countCreated('')
     });

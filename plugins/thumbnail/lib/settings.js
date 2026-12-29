@@ -6,7 +6,7 @@ const path = require('path');
 const VERSION = 3;
 const FILE = 'thumbnail-settings.json';
 const MAX_FILE_BYTES = 256 * 1024;
-const SITES = Object.freeze(['youtube', 'niconico', 'fc2', 'twitcasting', 'vk']);
+const SITES = Object.freeze(['youtube', 'niconico', 'fc2', 'twitcasting', 'vk', 'whowatch']);
 
 function clean(value, max) {
   if (typeof value !== 'string') return '';
@@ -36,7 +36,8 @@ function defaults() {
       niconico: defaultTarget(),
       fc2: defaultTarget(),
       twitcasting: defaultTarget(),
-      vk: defaultTarget()
+      vk: defaultTarget(),
+      whowatch: defaultTarget()
     }
   };
 }
@@ -48,6 +49,7 @@ function targetIdLooksValid(site, value) {
   if (site === 'fc2') return /^[0-9]{1,16}$/.test(id);
   if (site === 'twitcasting') return /^[0-9]{1,20}$/.test(id);
   if (site === 'vk') return /^[0-9]{1,16}$/.test(id);
+  if (site === 'whowatch') return /^[0-9]{1,20}$/.test(id);
   // YouTube IDs are normally 11 characters. Keep fixtures and existing
   // callers useful while rejecting niconico program IDs from this slot.
   return !/^lv[0-9]{1,16}$/.test(id) && /^[A-Za-z0-9_-]{6,120}$/.test(id);

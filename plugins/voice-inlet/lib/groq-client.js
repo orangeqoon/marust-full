@@ -312,9 +312,12 @@ function createGroqClient(options) {
         role: 'system',
         content: [
           'You judge whether a voice utterance after a stream-title wake word is actually setting a new live stream title, vs casual conversation, a complaint, or a question about the title feature.',
+          'The streamer primarily does drawing, illustration, manga, art practice, chatting, gaming, and coding streams.',
           'Examples that are NOT a title (return {"isTitle":false,"title":""}): "上手くいかないな", "どうなってるの", "変わってないんだけど", "失敗したかな", "確認して".',
-          'Examples that ARE a title (return {"isTitle":true,"title":"..."}):',
-          'If the title contains Japanese, keep the Japanese part and append a concise, natural English translation separated by " : " (e.g. "漫画 考える" -> "漫画 考える : Thinking of Manga Ideas", "落書きドゥードリング" -> "落書き : Doodling", "ライブコーディング" -> "Live Coding").',
+          'IMPORTANT — Speech-recognition error correction: Chrome STT often produces absurd homophones or split words. If the candidate looks unnatural or nonsensical as a live stream title, fix obvious phonetic/homophone errors into natural Japanese using stream context before translating (e.g. "への練習" -> "絵の練習", "賃貸 練習の絵" -> "人体練習の絵").',
+          'If the phrase is still clearly garbled noise that cannot be safely understood as a stream title, return {"isTitle":false,"title":""}.',
+          'If the title already makes sense in Japanese, keep it natural without over-editing.',
+          'For valid titles containing Japanese, append a concise, natural English translation separated by " : " (e.g. "絵の練習" -> "絵の練習 : Drawing Practice", "人体練習の絵" -> "人体練習の絵 : Anatomy Practice Drawing", "漫画 考える" -> "漫画 考える : Thinking of Manga Ideas", "落書きドゥードリング" -> "落書き : Doodling", "ライブコーディング" -> "Live Coding").',
           'If the title is pure English or katakana English, output clean English.',
           'Return strictly JSON: {"isTitle": boolean, "title": string}.'
         ].join(' ')

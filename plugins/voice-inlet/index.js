@@ -351,7 +351,7 @@ function createVoiceInlet() {
             count: totalCount,
             lastReceivedAt,
             groqAvailable: groqClient ? groqClient.isAvailable() : false,
-            groqModel: groqClient ? groqClient.getModel() : null,
+            groqModel: groqClient && typeof groqClient.getModel === 'function' ? groqClient.getModel() : null,
             recentCommandsCount: recentCommands.length
           };
         }, {
@@ -372,6 +372,7 @@ function createVoiceInlet() {
             text,
             source: typeof params.source === 'string' ? params.source : 'manual',
             utteranceId: params.utteranceId != null ? String(params.utteranceId) : '',
+            isInterim: Boolean(params.isInterim),
             receivedAt: typeof params.receivedAt === 'string' ? params.receivedAt : new Date().toISOString()
           });
           return { ok: true };
@@ -437,7 +438,7 @@ function createVoiceInlet() {
           count: totalCount,
           lastReceivedAt,
           groqAvailable: groqClient ? groqClient.isAvailable() : false,
-          groqModel: groqClient ? groqClient.getModel() : null,
+          groqModel: groqClient && typeof groqClient.getModel === 'function' ? groqClient.getModel() : null,
           recentCommandsCount: recentCommands.length
         };
       },
@@ -466,6 +467,7 @@ function createVoiceInlet() {
           text,
           source: typeof params.source === 'string' ? params.source : 'manual',
           utteranceId: params.utteranceId != null ? String(params.utteranceId) : '',
+          isInterim: Boolean(params.isInterim),
           receivedAt: typeof params.receivedAt === 'string' ? params.receivedAt : new Date().toISOString()
         });
         return { ok: true };

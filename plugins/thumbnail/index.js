@@ -40,7 +40,8 @@ const IMAGE_PROFILES = Object.freeze({
   niconico: Object.freeze({ width: 1280, height: 720, position: 'centre' }),
   fc2: Object.freeze({ width: 640, height: 360, position: 'centre', format: 'png' }),
   twitcasting: Object.freeze({ width: 640, height: 360, position: 'centre', quality: 75 }),
-  vk: Object.freeze({ width: 1280, height: 720, position: 'centre' })
+  vk: Object.freeze({ width: 1280, height: 720, position: 'centre' }),
+  whowatch: Object.freeze({ width: 1280, height: 720, position: 'centre' })
 });
 const MAX_IMAGE_DATA = 8 * 1024 * 1024;
 
@@ -910,6 +911,36 @@ function createThumbnailBackend(options) {
     return { site: 'vk', videoId: slotId };
   }
 
+  async function backendWhowatchConfigured() {
+    try {
+      const cookie = await backendFc2Read('cookies.whowatch-main');
+      const capture = await backendFc2Read('capture.whowatch-main.whowatch-http');
+      return !!(cookie && capture);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function backendSetWhowatch(input, normalizedFile) {
+    if (!ctx || !ctx.peers || typeof ctx.peers.run !== 'function') {
+      throw new Error('whowatch-peer-unavailable');
+    }
+    const data = fs.readFileSync(normalizedFile);
+    const params = { imageBase64: data.toString('base64') };
+    if (input && input.video === 'explicit' && clean(input.videoId, 64)) {
+      params.liveId = clean(input.videoId, 64);
+    }
+    const ran = await ctx.peers.run('site-whowatch', 'uploadSnapshot', [params]);
+    if (!ran || ran.result !== 'ok') {
+      throw new Error(ran && ran.message ? String(ran.message) : 'whowatch-upload-failed');
+    }
+    const value = ran.value;
+    if (!value || value.ok !== true) {
+      throw new Error(value && value.error ? String(value.error) : 'whowatch-upload-failed');
+    }
+    return { site: 'whowatch', videoId: value.liveId || params.liveId || 'active' };
+  }
+
   function backendValidateFile(file) {
     const target = clean(file, backendMaxFile);
     if (!target) return { ok: false, error: 'file-required' };
@@ -937,6 +968,7 @@ function createThumbnailBackend(options) {
       if (site === 'fc2') return await backendSetFc2(input, normalized.file, generation);
       if (site === 'twitcasting') return await backendSetTwitcasting(input, normalized.file, generation);
       if (site === 'vk') return await backendSetVk(input, normalized.file, generation);
+      if (site === 'whowatch') return await backendSetWhowatch(input, normalized.file);
       const access = await backendToken(generation);
       const videoId = await backendGetVideoId(input.video, generation);
       const data = fs.readFileSync(normalized.file);
@@ -1499,17 +1531,18 @@ function createThumbnailBackend(options) {
         niconico: !!(await backendNiconicoSession()),
         fc2: await backendFc2Configured(),
         twitcasting: await backendTwitcastingConfigured(),
-        vk: await backendVkConfigured()
+        vk: await backendVkConfigured(),
+        whowatch: await backendWhowatchConfigured()
       };
       credentialViewAt = Number(now());
     }
-    const { youtube, niconico, fc2, twitcasting, vk } = credentialView;
+    const { youtube, niconico, fc2, twitcasting, vk, whowatch } = credentialView;
     const currentJobs = jobs ? jobs.list() : [];
     return {
       ok: true,
       mode: backendMode(),
-      configured: youtube || niconico || fc2 || twitcasting || vk,
-      credentials: { youtube, niconico, fc2, twitcasting, vk },
+      configured: youtube || niconico || fc2 || twitcasting || vk || whowatch,
+      credentials: { youtube, niconico, fc2, twitcasting, vk, whowatch },
       settings: backendClone(settings),
       settingsError: settingsStore && typeof settingsStore.error === 'function' ? settingsStore.error() : '',
       jobs: currentJobs,

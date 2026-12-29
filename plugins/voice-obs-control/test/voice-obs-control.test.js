@@ -389,6 +389,87 @@ describe('voice-obs-control interim fast-path', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it('retries after failed execution, allows rapid ON->OFF->ON with distinct IDs, and drops stale interim after final', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'voc-dedupe-'));
+    const csvFile = path.join(tmp, 'cmds.csv');
+    fs.writeFileSync(csvFile, 'クラフトつけて,source,*,craft,on\nクラフト消して,source,*,craft,off\n', 'utf8');
+
+    const obsCalls = [];
+    let failNext = true;
+    const now = 100000;
+    const plugin = createVoiceObsControl({
+      now: () => now,
+      obsClients: {
+        setCurrentProgramScene: async () => ({ ok: true }),
+        setSourceVisibility: async () => ({ ok: true }),
+        setSourceVisibilityAllScenes: async (_cfg, src, mode) => {
+          obsCalls.push([src, mode]);
+          if (failNext) {
+            failNext = false;
+            return { ok: false, error: 'obs-disconnected' };
+          }
+          return { ok: true };
+        },
+        setInputMute: async () => ({ ok: true }),
+        controlRecord: async () => ({ ok: true }),
+        inspectProgramSource: async () => ({ ok: true, scene: '顔面', found: [] }),
+      },
+    });
+
+    try {
+      plugin.load({
+        dataDir: tmp,
+        mode: () => 'live',
+        logger: () => {},
+        secrets: { get: async () => ({ ok: false }) },
+      });
+      plugin.actions.saveSettings({ csvPath: csvFile, dedupeSec: 3, aiLink: { enabled: false } });
+      plugin.start();
+
+      // 1. Failed interim must NOT register success -> following final retries and succeeds
+      await plugin._handleUtteranceForTest({
+        text: 'クラフトつけて',
+        utteranceId: 'u-10',
+        isInterim: true,
+      });
+      await plugin._handleUtteranceForTest({
+        text: 'クラフトつけて',
+        utteranceId: 'u-10',
+        isInterim: false,
+      });
+      assert.deepEqual(obsCalls, [['craft', 'on'], ['craft', 'on']]);
+
+      // 2. Stale interim arriving after final with same utteranceId is dropped
+      await plugin._handleUtteranceForTest({
+        text: 'クラフトつけて',
+        utteranceId: 'u-10',
+        isInterim: true,
+      });
+      assert.equal(obsCalls.length, 2);
+
+      // 3. Rapid ON -> OFF -> ON with distinct utteranceIds within 3s all execute
+      await plugin._handleUtteranceForTest({
+        text: 'クラフト消して',
+        utteranceId: 'u-11',
+        isInterim: false,
+      });
+      await plugin._handleUtteranceForTest({
+        text: 'クラフトつけて',
+        utteranceId: 'u-12',
+        isInterim: false,
+      });
+      assert.deepEqual(obsCalls, [
+        ['craft', 'on'],
+        ['craft', 'on'],
+        ['craft', 'off'],
+        ['craft', 'on'],
+      ]);
+    } finally {
+      plugin.destroy();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('voice-obs-control Marust registry integration', () => {

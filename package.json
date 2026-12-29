@@ -1,6 +1,6 @@
 {
   "name": "marust",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "marustReleasesRepo": "orangeqoon/marust-full",
   "private": false,
   "description": "marust (丸スト) Full Edition: OBS から複数の配信サイトへ同時配信・音声操作・自動化を行う Windows アプリ",
@@ -44,5 +44,5 @@
     "yauzl": "3.4.0"
   },
   "marustEdition": "full",
-  "marustPluginCount": 51
+  "marustPluginCount": 52
 }

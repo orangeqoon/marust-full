@@ -12,6 +12,8 @@
     "twitcasting",
     "twitch",
     "update-check",
+    "vk",
+    "whowatch",
     "youtube"
   ],
   "layer2": [
@@ -38,6 +40,8 @@
     "soop",
     "twitcasting",
     "twitch",
+    "vk",
+    "whowatch",
     "youtube"
   ]
 }

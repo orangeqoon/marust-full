@@ -355,3 +355,11 @@ test('completed same old broadcast cannot be retried against another identity or
     assert.equal(f.snapshots.length, 0);
   }
 });
+
+test('verifying accepts legacy optional diagnostic fields without re-issuing writes', async () => {
+  const f = fixture(journal('verifying', { updatedAtMs: 1000, goLiveAttempts: 3, lastGoLiveAtMs: 2000, lastGoLiveCode: 'forbidden', newLifeCycleStatus: 'ready' }));
+  f.options.now = () => 999999;
+  Object.assign(f.remote, { oldLive: false, oldComplete: true, newBound: true, newLive: false, outputLive: true });
+  assert.equal((await f.create().run(input)).code, 'waiting-live');
+  assert.deepEqual(writes(f), []);
+});

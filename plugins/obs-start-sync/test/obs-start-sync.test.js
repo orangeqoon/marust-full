@@ -284,7 +284,7 @@ test('main-output Twitch at 47h50m suppresses raid-twitch and briefly restarts O
 });
 
 test('raid-twitch suppressNext skips stream.stopping without firing a raid', async () => {
-  const { createRaidTwitch } = require('../../raid-twitch/index');
+  const { createRaidTwitch } = require('../../../../marust-plugins/plugins/raid-twitch/index');
   let fetchCalled = false;
   let now = 1000000;
   const raid = createRaidTwitch({

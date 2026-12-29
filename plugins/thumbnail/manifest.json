@@ -2,8 +2,8 @@
   "id": "thumbnail",
   "name": "サムネイル変更",
   "category": "tool",
-  "for": ["youtube", "niconico", "fc2", "twitcasting", "vk"],
-  "tags": ["サムネイル", "画像", "YouTube", "ニコ生", "FC2", "ツイキャス", "VK"],
+  "for": ["youtube", "niconico", "fc2", "twitcasting", "vk", "whowatch"],
+  "tags": ["サムネイル", "画像", "YouTube", "ニコ生", "FC2", "ツイキャス", "VK", "ふわっち"],
   "version": "0.1.7",
   "tier": "advanced",
   "manifestVersion": 2,
@@ -33,8 +33,11 @@
   "defaultMode": "legacy",
   "audience": "public",
   "stability": "experimental",
-  "secrets": ["youtube.oauth", "cookies.niconico-main", "cookies.fc2-main", "fc2.config", "capture.fc2-main.page", "capture.fc2-main.fc2-http", "cookies.twitcasting-main", "twitcasting.config", "capture.twitcasting-main.page", "cookies.vk-main", "vk.config"],
+  "peers": {
+    "methods": ["uploadSnapshot"]
+  },
+  "secrets": ["youtube.oauth", "cookies.niconico-main", "cookies.fc2-main", "fc2.config", "capture.fc2-main.page", "capture.fc2-main.fc2-http", "cookies.twitcasting-main", "twitcasting.config", "capture.twitcasting-main.page", "cookies.vk-main", "vk.config", "cookies.whowatch-main", "capture.whowatch-main.whowatch-http"],
   "api": {"namespaces": ["thumbnail"]},
   "coreApi": 2,
-  "needs": ["api.register", "secrets", "storage"]
+  "needs": ["api.register", "peers", "secrets", "storage"]
 }

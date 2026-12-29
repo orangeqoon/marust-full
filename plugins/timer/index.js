@@ -529,7 +529,6 @@ function createTimer(options) {
       const resumed = history.resume({ runId: runId, elapsedSec: Math.floor(Math.max(0, now() - originMs) / 1000), at: new Date(now()).toISOString() });
       if (!resumed || resumed.ok !== true) log('warn', 'runtime-history-not-resumed');
     }
-    clearRuntime();
     return true;
   }
 
@@ -634,6 +633,7 @@ function createTimer(options) {
       disarm();
       endOwned();
       finishHistory('completed', 'limit');
+      clearRuntime();
     } else {
       // Countdown -> countup is one timer run.  Keep the elapsed total and
       // the existing session so calendar fanout does not create a duplicate.
@@ -641,6 +641,7 @@ function createTimer(options) {
       originMs = now() - elapsed;
       running = true;
       arm();
+      saveRuntime();
     }
     saveSettings();
     publish();
@@ -659,6 +660,7 @@ function createTimer(options) {
       disarm();
       endOwned();
       finishHistory('completed', 'limit');
+      clearRuntime();
       publish();
     }
   }
@@ -859,6 +861,7 @@ function createTimer(options) {
     frozenElapsedMs = 0;
     countupStartElapsedMs = 0;
     mode = nextMode;
+    clearRuntime();
     saveSettings();
     publish();
     return publicState();
@@ -912,6 +915,7 @@ function createTimer(options) {
     running = true;
     stoppedAtMs = 0;
     startHistory(originMs, begun, useTitle, useCategory);
+    saveRuntime();
     if (!ownsSession && recording() && sessionId) {
       emitTimerCalendar('session.started', {
         id: sessionId,
@@ -948,6 +952,7 @@ function createTimer(options) {
     running = true;
     stoppedAtMs = 0;
     startHistory(originMs, begun, useTitle, useCategory);
+    saveRuntime();
     if (!ownsSession && recording() && sessionId) {
       const resumeIso = new Date(resumeAtMs).toISOString();
       emitTimerCalendar('session.resumed', {
@@ -995,6 +1000,7 @@ function createTimer(options) {
     disarm();
     const ended = endOwned();
     finishHistory('completed', 'stopped');
+    clearRuntime();
     publish();
     if (ended && ended.ok === false) return { ok: false, error: ended.error };
     return publicState();
@@ -1006,6 +1012,7 @@ function createTimer(options) {
     const wasRunning = running;
     halt(true);
     if (wasRunning) finishHistory('interrupted', 'reset');
+    clearRuntime();
     frozenElapsedMs = 0;
     stoppedAtMs = 0;
     publish();
@@ -1020,6 +1027,7 @@ function createTimer(options) {
     if (running) {
       if (params && Object.prototype.hasOwnProperty.call(params, 'title')) runTitle = title;
       if (params && Object.prototype.hasOwnProperty.call(params, 'category')) runCategory = category;
+      saveRuntime();
       if (!ownsSession && recording() && sessionId && runTitle !== prevRunTitle) {
         emitTimerCalendar('session.retitled', {
           id: sessionId,

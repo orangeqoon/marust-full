@@ -35,13 +35,15 @@ const READ_VENDOR = new Set([
   'get_snapshot',
   'list_targets',
   'get_target_status',
-  'get_target_config'
+  'get_target_config',
+  'get_target_encoder_config'
 ]);
 const WRITE_VENDOR = new Set([
   'start_target',
   'stop_target',
   'set_target_enabled',
   'set_target_service_settings',
+  'set_target_encoder_config',
   'create_target',
   'delete_target'
 ]);

@@ -637,6 +637,53 @@ test('intent-router: AI判定でタイトル変更か雑談/愚痴かを区別�
   assert.strictEqual(accepted.matchedBy, 'wake_word+groq');
 });
 
+test('intent-router: 区切りなしタイトル変更と groq_reject 時の入力待ち1回延長', async () => {
+  // 1. 区切りなし「タイトル変更絵の練習」
+  const noSep = matchRegex('タイトル変更絵の練習');
+  assert.ok(noSep);
+  assert.strictEqual(noSep.intent, 'set_title');
+  assert.strictEqual(noSep.params.title, '絵の練習');
+
+  // 2. awaiting_title -> groq_reject で1回だけ待ち延長し、次の発話で成功
+  let fakeNow = 1000;
+  const mockGroq = {
+    isAvailable: () => true,
+    judgeAndNormalizeTitle: async (cand) => {
+      if (cand === 'への練習' || cand === 'えっとノイズ') {
+        return { ok: true, isTitle: false, title: '' };
+      }
+      return { ok: true, isTitle: true, title: cand };
+    }
+  };
+  const router = createIntentRouter({
+    groqClient: mockGroq,
+    now: () => fakeNow,
+    awaitingTitleTtlMs: 15000
+  });
+
+  const w1 = await router.route('タイトル変更');
+  assert.strictEqual(w1.intent, 'awaiting_title');
+  fakeNow += 2000;
+  const rej1 = await router.route('への練習');
+  assert.strictEqual(rej1.intent, 'none');
+  assert.strictEqual(rej1.matchedBy, 'wake_word_followup+groq_reject');
+  fakeNow += 2000;
+  const ok1 = await router.route('絵の練習');
+  assert.strictEqual(ok1.intent, 'set_title');
+  assert.strictEqual(ok1.params.title, '絵の練習');
+
+  // 3. 連続2回目の groq_reject では待ちを閉じる
+  const w2 = await router.route('タイトル変更');
+  assert.strictEqual(w2.intent, 'awaiting_title');
+  fakeNow += 1000;
+  await router.route('への練習'); // 1回目: 延長
+  fakeNow += 1000;
+  await router.route('えっとノイズ'); // 2回目: 閉じる
+  fakeNow += 1000;
+  const afterClose = await router.route('絵の練習');
+  assert.strictEqual(afterClose.intent, 'none');
+});
+
 test('intent-router: AntiGravity OBS ソース操作は voice-obs-control へ統合されたため voice-inlet では二重実行しない', () => {
   for (const phrase of ['アンチグラビティつけて', 'アンチグラビティ消して', 'AntiGravityつけて']) {
     assert.strictEqual(matchRegex(phrase), null);

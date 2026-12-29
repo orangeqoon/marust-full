@@ -23,8 +23,14 @@ function readState(file) {
   return state;
 }
 
+const DEFAULT_START_DELAY_MS = 10 * 1000;
+const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
 /** YouTube/output adapter. Expected ingest and proof handles live only inside a run. */
-function createRolloverHost({ getContext, getClient, getDestination, getStreamId, getBroadcastId, onAttempt, onCreated, now }) {
+function createRolloverHost({ getContext, getClient, getDestination, getStreamId, getBroadcastId, onAttempt, onCreated, now, sleep, startDelayMs }) {
+  const clockNow = typeof now === 'function' ? now : Date.now;
+  const sleepFn = typeof sleep === 'function' ? sleep : defaultSleep;
+  const minRestartGapMs = Number.isInteger(startDelayMs) && startDelayMs >= 0 ? startDelayMs : DEFAULT_START_DELAY_MS;
   function status() {
     try {
       const state = readState(path.join(getContext().dataDir, 'rollover.json'));
@@ -56,6 +62,7 @@ function createRolloverHost({ getContext, getClient, getDestination, getStreamId
       if (!proof || proof.ok === false || typeof proof.proofId !== 'string' || !proof.proofId || proof.destinationId !== destinationId) failure('inspection-failed');
       const outputIdentity = Object.fromEntries(IDENTITY.map(key => [key, proof[key]]));
       let stoppedHere = false;
+      let stoppedAtMs = 0;
       let oldLiveChatId = '';
       let noticeSent = false;
       async function notifyRolloverChat(newId) {
@@ -81,6 +88,7 @@ function createRolloverHost({ getContext, getClient, getDestination, getStreamId
           const old = await timing(oldId), next = newId ? await timing(newId) : { live: false };
           return { ok: true, identityMatches: true, oldLive: old.live, oldComplete: old.lifeCycleStatus === 'complete',
             newLive: next.live, newBound: !!newId && next.bound === true, newStartMs: next.actualStartMs,
+            ...(newId && typeof next.lifeCycleStatus === 'string' && next.lifeCycleStatus ? { newLifeCycleStatus: next.lifeCycleStatus } : {}),
             outputLive: output.streaming, humanStopped: output.humanStopped === true ? true : stoppedHere ? false : null };
         },
         create: async ({ oldId }) => {
@@ -102,8 +110,23 @@ function createRolloverHost({ getContext, getClient, getDestination, getStreamId
           return bound;
         },
         complete: ({ oldId }) => call(() => client.complete(oldId)),
-        stop: async ({ newId }) => { await notifyRolloverChat(newId); const result = await control('stop'); if (result && result.ok === true) stoppedHere = true; return result; },
-        start: () => control('start')
+        stop: async ({ newId }) => {
+          await notifyRolloverChat(newId);
+          const result = await control('stop');
+          if (result && result.ok === true) { stoppedHere = true; stoppedAtMs = clockNow(); }
+          return result;
+        },
+        start: async () => {
+          if (stoppedAtMs > 0 && minRestartGapMs > 0) {
+            const waitMs = minRestartGapMs - (clockNow() - stoppedAtMs);
+            if (waitMs > 0) {
+              guard();
+              await sleepFn(waitMs);
+              guard();
+            }
+          }
+          return control('start');
+        }
       };
       const operation = createRolloverOperation({ load: () => load(file), actions, ...(now ? { now } : {}),
         save: state => {

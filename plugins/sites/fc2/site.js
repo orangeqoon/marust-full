@@ -15,6 +15,7 @@ const HOST = 'live.fc2.com';
 const HOSTS = new Set([HOST]);
 const LOGIN_URL = 'https://live.fc2.com/';
 const LOGIN_OPEN_COOLDOWN_MS = 10 * 60 * 1000;
+const PENDING_RETRY_TTL_MS = 30 * 60 * 1000;
 const AUTH_OPEN_CODES = new Set(['not-configured', 'unauthorized', 'token-missing', 'settings-unavailable']);
 const COOKIE_NAME = 'cookies.fc2-main';
 const CONFIG_NAME = 'fc2.config';
@@ -49,11 +50,26 @@ function createSiteFc2(deps) {
   let chain = Promise.resolve();
   let loginOpenAt = 0;
   let loginOpenForOutage = false;
+  let pendingRetry = null;
   const last = { result: '', at: '', live: null, title: '' };
 
   function resetLoginOpen() {
     loginOpenAt = 0;
     loginOpenForOutage = false;
+  }
+
+  function clearPendingRetry() {
+    pendingRetry = null;
+  }
+
+  function rememberPendingRetry(code, title, category) {
+    if (!AUTH_OPEN_CODES.has(code)) return;
+    if (typeof title !== 'string' || title.trim() === '') return;
+    pendingRetry = {
+      title: title,
+      category: typeof category === 'string' ? category : '',
+      failedAt: nowMs()
+    };
   }
 
   function nowMs() {
@@ -410,9 +426,16 @@ function createSiteFc2(deps) {
     }
     const auth = await loadAuth(ctx);
     const isDryRun = !!(meta && meta.dryRun === true);
+    const isAutoRetry = !!(meta && meta.autoRetry === true);
+    const category = input && typeof input.category === 'string' ? input.category : '';
     if (!auth.configured) {
       log('unset');
-      if (!isDryRun) maybeOpenLogin('not-configured');
+      if (!isDryRun) {
+        if (!isAutoRetry) {
+          rememberPendingRetry('not-configured', title, category);
+          maybeOpenLogin('not-configured');
+        }
+      }
       return { ok: false, error: 'not-configured' };
     }
     if (mode === 'shadow' || isDryRun) {
@@ -422,6 +445,7 @@ function createSiteFc2(deps) {
     try {
       await perform(auth, title);
       resetLoginOpen();
+      clearPendingRetry();
       note(true, title);
       log('updated');
       return { ok: true };
@@ -429,7 +453,10 @@ function createSiteFc2(deps) {
       const code = err && CODE_RE.test(err.code) ? err.code : 'http';
       note(false, '');
       log('failed');
-      maybeOpenLogin(code);
+      if (!isAutoRetry) {
+        rememberPendingRetry(code, title, category);
+        maybeOpenLogin(code);
+      }
       return { ok: false, error: code };
     }
   }
@@ -485,13 +512,19 @@ function createSiteFc2(deps) {
   }
 
   return {
-    load(passed) { ctx = passed || null; resetLoginOpen(); },
+    load(passed) { ctx = passed || null; resetLoginOpen(); clearPendingRetry(); },
     start() {},
-    stop() { resetLoginOpen(); },
-    destroy() { ctx = null; resetLoginOpen(); },
+    stop() { resetLoginOpen(); clearPendingRetry(); },
+    destroy() { ctx = null; resetLoginOpen(); clearPendingRetry(); },
     onEvent(name, payload, meta) {
       if (name === 'auth.updated' && payload && payload.site === 'fc2') {
         resetLoginOpen();
+        const pending = pendingRetry;
+        pendingRetry = null;
+        if (pending && modeOf(ctx) === 'live' && nowMs() - pending.failedAt <= PENDING_RETRY_TTL_MS) {
+          log('auth-retry');
+          enqueue(() => runUpdate({ title: pending.title, category: pending.category }, { autoRetry: true })).catch(() => {});
+        }
         return;
       }
       if (name === 'plugin.dataChanged' && meta && meta.source === 'bulk-title'

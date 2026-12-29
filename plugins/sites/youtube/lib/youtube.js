@@ -64,7 +64,10 @@ function createYoutube(deps) {
     if (status === 401) return 'login-expired';
     if (status === 403 && /quota/i.test(reason)) return 'quota';
     if (status === 403 && /rateLimit/i.test(reason)) return 'quota';
-    if (status === 403) return 'forbidden';
+    if (status === 403) {
+      const slug = reason.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      return slug ? ('forbidden-' + slug).slice(0, 40).replace(/-+$/g, '') : 'forbidden';
+    }
     if (status === 409) return 'conflict';
     if (status === 400 && /transition/i.test(reason)) return 'invalid-transition';
     return 'http-' + status;

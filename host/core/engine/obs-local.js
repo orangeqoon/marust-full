@@ -18,7 +18,8 @@ const { tailOf } = require('../secret-tail');
 
 const ENGINE_ID = 'obs-local';
 const MODE_ID = 'obs-engine';
-const REQUIRED = Array.from(READ_VENDOR).concat(Array.from(WRITE_VENDOR));
+const OPTIONAL_VENDOR = new Set(['get_target_encoder_config', 'set_target_encoder_config']);
+const REQUIRED = Array.from(READ_VENDOR).concat(Array.from(WRITE_VENDOR)).filter((name) => !OPTIONAL_VENDOR.has(name));
 const ACTIVE = new Set(['live', 'connecting', 'reconnecting']);
 const POLL_MS = 10000;
 const VENDOR_TIMEOUT_MS = 20000;
@@ -971,6 +972,35 @@ function createObsLocalEngine(options) {
     });
   }
 
+  function getEncoderConfig(id) {
+    if (String(id) === MAIN_ID) return Promise.resolve({ ok: false, error: MAIN_ERROR });
+    return op(async () => {
+      try {
+        const res = await vendor('read', 'get_target_encoder_config', { id: String(id || '') });
+        if (!res || res.success === false) {
+          return { ok: false, error: (res && res.error) ? String(res.error) : 'unavailable' };
+        }
+        return Object.assign({ ok: true }, res);
+      } catch (_) {
+        return { ok: false, error: 'unsupported' };
+      }
+    });
+  }
+
+  function setEncoderConfig(id, spec) {
+    if (String(id) === MAIN_ID) return Promise.resolve({ ok: false, error: MAIN_ERROR });
+    return op(async () => {
+      const body = spec && typeof spec === 'object' ? spec : {};
+      const req = { id: String(id || '') };
+      if (Object.prototype.hasOwnProperty.call(body, 'video')) req.video = body.video;
+      if (Object.prototype.hasOwnProperty.call(body, 'audio')) req.audio = body.audio;
+      if (!Object.prototype.hasOwnProperty.call(req, 'video') && !Object.prototype.hasOwnProperty.call(req, 'audio')) {
+        return { ok: false, error: 'empty-encoder-config' };
+      }
+      return vendorWrite('set_target_encoder_config', req, true);
+    });
+  }
+
   function create(input) {
     return op(async () => {
       const row = input || {};
@@ -1189,6 +1219,8 @@ function createObsLocalEngine(options) {
     close: shutdown,
     setEnabled,
     setKey,
+    getEncoderConfig,
+    setEncoderConfig,
     create,
     remove,
     linkDestination,

@@ -276,7 +276,7 @@ async function main() {
     const manifest = readJson(path.join(COMMUNITY, 'gcal', 'manifest.json'));
     const schema = path.join(COMMUNITY, 'gcal', manifest.configSchema);
     assert.strictEqual(manifest.id, 'gcal');
-    assert.strictEqual(manifest.version, '1.2.8');
+    assert.strictEqual(manifest.version, '1.2.9');
     assert.strictEqual(manifest.manifestVersion, 2);
     assert.strictEqual(manifest.runtime, 'inproc');
     assert.strictEqual(manifest.defaultMode, 'legacy');
@@ -615,7 +615,7 @@ async function main() {
     }
   });
 
-  await test('foreign events are ignored and a title change patches the marked calendar event', async () => {
+  await test('foreign events are ignored and a title change splits into a new event while preserving the old title', async () => {
     const bag = boot({ mode: 'live' });
     try {
       await bag.plugin.load(bag.ctx);
@@ -626,13 +626,22 @@ async function main() {
 
       await bag.plugin.onEvent('session.started', session({ startedAt: T0, title: '開始題名' }), meta(T0));
       assert.strictEqual(posts(bag.google).length, 1);
-      const createdId = Array.from(bag.google.events.keys())[0];
-      await bag.plugin.onEvent('session.retitled', session({ title: '変更題名', startedAt: T0 }), meta(T0));
-      await until(() => patches(bag.google).some((call) => bodyOf(call).summary === '変更題名'));
-      assert.strictEqual(bag.google.events.get(createdId).summary, '変更題名');
-      await bag.plugin.onEvent('stream.metadata.changed', { title: '一括変更題名' }, { source: 'bulk-title', occurredAt: T0 });
-      await until(() => patches(bag.google).some((call) => bodyOf(call).summary === '一括変更題名'));
-      assert.strictEqual(bag.google.events.get(createdId).summary, '一括変更題名');
+      const firstId = Array.from(bag.google.events.keys())[0];
+      const t1 = plus(T0, 2 * MIN);
+      await bag.plugin.onEvent('session.retitled', session({ title: '変更題名', startedAt: T0 }), meta(t1));
+      await until(() => posts(bag.google).length === 2);
+      const secondId = Array.from(bag.google.events.keys())[1];
+      assert.strictEqual(bag.google.events.get(firstId).summary, '開始題名');
+      assert.strictEqual(bag.google.events.get(firstId).end.dateTime, t1);
+      assert.strictEqual(bag.google.events.get(secondId).summary, '変更題名');
+      const t2 = plus(T0, 4 * MIN);
+      await bag.plugin.onEvent('stream.metadata.changed', { title: '一括変更題名' }, { source: 'bulk-title', occurredAt: t2 });
+      await until(() => posts(bag.google).length === 3);
+      const thirdId = Array.from(bag.google.events.keys())[2];
+      assert.strictEqual(bag.google.events.get(firstId).summary, '開始題名');
+      assert.strictEqual(bag.google.events.get(secondId).summary, '変更題名');
+      assert.strictEqual(bag.google.events.get(secondId).end.dateTime, t2);
+      assert.strictEqual(bag.google.events.get(thirdId).summary, '一括変更題名');
     } finally {
       bag.plugin.destroy();
       rimraf(bag.dir);
@@ -1251,16 +1260,18 @@ async function main() {
         endedAt: tEnd
       }, { source: 'timer', occurredAt: tEnd });
 
-      assert.strictEqual(posts(bag.google).length, 1);
+      assert.strictEqual(posts(bag.google).length, 2);
       assert.strictEqual(bodyOf(posts(bag.google)[0]).summary, '配信中タイマー');
+      assert.strictEqual(bodyOf(posts(bag.google)[1]).summary, '配信中タイマー改');
       assert.strictEqual(patches(bag.google).length, 2);
-      assert.strictEqual(bodyOf(patches(bag.google)[0]).summary, '配信中タイマー改');
+      assert.strictEqual(bodyOf(patches(bag.google)[0]).end.dateTime, plus(T0, 60 * 1000));
       assert.strictEqual(bodyOf(patches(bag.google)[1]).end.dateTime, tEnd);
 
-      const rec = bag.plugin.actions.getRecords({ sessionIds: ['timer-indep-1'] }, bag.ctx);
+      const rec = bag.plugin.actions.getRecords({ sessionIds: ['timer-indep-1', 'timer-indep-1-t1'] }, bag.ctx);
       assert.strictEqual(rec.ok, true);
-      assert.strictEqual(rec.rows.length, 1);
+      assert.strictEqual(rec.rows.length, 2);
       assert.strictEqual(rec.rows[0].state, 'sent');
+      assert.strictEqual(rec.rows[1].state, 'sent');
     } finally {
       bag.plugin.destroy();
       rimraf(bag.dir);

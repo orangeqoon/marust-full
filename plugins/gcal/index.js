@@ -337,6 +337,8 @@ function createGcal(deps) {
         active: active ? {
           eventId: active.eventId || '',
           sessionId: active.sessionId || '',
+          baseSessionId: active.baseSessionId || '',
+          splitSeq: Number.isFinite(Number(active.splitSeq)) ? Number(active.splitSeq) : 0,
           title: active.title || '',
           start: active.start || '',
           end: active.end || '',
@@ -1058,14 +1060,20 @@ function createGcal(deps) {
     return '';
   }
 
+  function matchesActive(sessionId) {
+    if (!active) return false;
+    if (!sessionId || !active.sessionId) return true;
+    return sessionId === active.sessionId || (!!active.baseSessionId && sessionId === active.baseSessionId);
+  }
+
   async function openSession(name, payload, meta) {
     const fallback = readFallbackTitle();
     const title = resolveTitle(payload.title, config, fallback);
     const start = activityStart(name, payload, meta);
     const end = new Date(Date.parse(start) + provisionalSeconds(payload, config) * 1000).toISOString();
     const sessionId = payload.id == null ? '' : String(payload.id);
-    if (active && active.sessionId !== sessionId) await closeActive(start);
-    if (active && active.sessionId === sessionId) return;
+    if (active && !matchesActive(sessionId)) await closeActive(start);
+    if (matchesActive(sessionId)) return;
     if (name === 'session.resumed' && canMerge(last, title, start, config.mergeGapMinutes, config.calendarId)) {
       active = {
         eventId: last.eventId,
@@ -1118,26 +1126,50 @@ function createGcal(deps) {
   async function closeSession(name, payload, meta) {
     if (!active) return;
     const sessionId = payload.id == null ? '' : String(payload.id);
-    if (sessionId && active.sessionId && sessionId !== active.sessionId) return;
+    if (!matchesActive(sessionId)) return;
     await closeActive(requestedEnd(name, payload, meta));
   }
 
-  async function retitleSession(payload) {
+  async function retitleSession(payload, meta) {
     if (!active || !payload || typeof payload.title !== 'string') return;
     const sessionId = payload.id == null ? active.sessionId : String(payload.id);
-    if (sessionId && active.sessionId && sessionId !== active.sessionId) return;
+    if (!matchesActive(sessionId)) return;
     const title = clipChars(payload.title, 1024);
     if (!title || title === active.title) return;
-    active.title = title;
-    await commit({
-      op: 'retitle',
-      eventId: active.eventId || '',
-      sessionId: active.sessionId,
+    const splitAt = isoOr(meta && meta.occurredAt, nowIso());
+    const prevEndMs = Date.parse(active.end);
+    const splitMs = Date.parse(splitAt);
+    const remainMs = Number.isFinite(prevEndMs) && Number.isFinite(splitMs) && prevEndMs > splitMs
+      ? (prevEndMs - splitMs)
+      : (config.provisionalCountupSeconds * 1000);
+    const newEnd = new Date(splitMs + remainMs).toISOString();
+    const baseSessionId = active.baseSessionId || active.sessionId || '';
+    const splitSeq = (Number.isFinite(Number(active.splitSeq)) ? Number(active.splitSeq) : 0) + 1;
+    const newSessionId = (baseSessionId || 'split') + '-t' + splitSeq;
+    const calendarId = active.calendarId || config.calendarId;
+    await closeActive(splitAt);
+    active = {
+      eventId: '',
+      sessionId: newSessionId,
+      baseSessionId: baseSessionId,
+      splitSeq: splitSeq,
       title: title,
-      start: active.start,
-      end: active.end,
+      start: splitAt,
+      end: newEnd,
+      calendarId: calendarId,
+      pending: true,
+      finalized: false,
+      finalEndAt: ''
+    };
+    await commit({
+      op: 'create',
+      eventId: '',
+      sessionId: newSessionId,
+      title: title,
+      start: splitAt,
+      end: newEnd,
       description: config.description,
-      calendarId: active.calendarId || config.calendarId
+      calendarId: calendarId
     });
   }
 
@@ -1157,7 +1189,7 @@ function createGcal(deps) {
     const timerEv = normalizeTimerEvent(name, payload, meta);
     const eventName = timerEv ? timerEv.name : name;
     if (eventName === 'stream.metadata.changed' || eventName === 'session.retitled') {
-      await retitleSession(payload);
+      await retitleSession(payload, meta);
       return;
     }
     if (eventName === 'session.started' || eventName === 'session.resumed') {

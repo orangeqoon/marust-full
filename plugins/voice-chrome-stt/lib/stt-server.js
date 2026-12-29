@@ -136,6 +136,8 @@ function createSttServer(options = {}) {
     if (msg.type === 'interim') {
       const text = typeof msg.text === 'string' ? msg.text.trim() : '';
       if (!text) return;
+      const utteranceId = msg.utteranceId != null ? String(msg.utteranceId).slice(0, 64) : '';
+      const sessionId = typeof msg.sessionId === 'string' ? msg.sessionId : '';
       if (yukaconeBridge && typeof yukaconeBridge.sendInterim === 'function') {
         yukaconeBridge.sendInterim(text);
       }
@@ -149,13 +151,13 @@ function createSttServer(options = {}) {
           }
           lastInterimInletText = text;
           lastInterimInletAt = now;
-          forwardToInlet({ text, utteranceId: '', receivedAt }, true);
+          forwardToInlet({ text, utteranceId, sessionId, receivedAt }, true);
         }, interimDebounceMs);
         if (typeof interimInletTimer.unref === 'function') {
           interimInletTimer.unref();
         }
       }
-      onInterim({ text, sessionId: msg.sessionId || '', receivedAt });
+      onInterim({ text, utteranceId, sessionId, receivedAt });
       return;
     }
 
@@ -189,6 +191,20 @@ function createSttServer(options = {}) {
         error: typeof msg.error === 'string' ? msg.error : '',
         receivedAt
       });
+      return;
+    }
+
+    if (msg.type === 'diag') {
+      const event = typeof msg.event === 'string' ? msg.event.slice(0, 40) : 'diag';
+      const parts = [];
+      if (typeof msg.reason === 'string' && msg.reason) parts.push(`reason=${msg.reason.slice(0, 40)}`);
+      if (Number.isFinite(msg.gapMs)) parts.push(`gapMs=${Math.round(msg.gapMs)}`);
+      if (Number.isFinite(msg.idleMs)) parts.push(`idleMs=${Math.round(msg.idleMs)}`);
+      if (Number.isFinite(msg.count)) parts.push(`count=${Math.round(msg.count)}`);
+      if (typeof msg.rawTrack === 'boolean') parts.push(`rawTrack=${msg.rawTrack}`);
+      if (typeof msg.detail === 'string' && msg.detail) parts.push(`detail=${msg.detail.slice(0, 80)}`);
+      const level = event === 'track-fallback' || event === 'recovered' ? 'warn' : 'info';
+      logger(level, `[STT:diag] ${event}${parts.length ? ' ' + parts.join(' ') : ''}`);
     }
   }
 
@@ -274,6 +290,7 @@ function createSttServer(options = {}) {
         if (addr && typeof addr === 'object' && Number.isInteger(addr.port)) {
           port = addr.port;
         }
+        logger('info', `[STT] interimDebounceMs=${interimDebounceMs} dedupeMs=${dedupeMs} forwardInterim=${forwardInterimToVoiceInlet}`);
         resolve({ ok: true, port, host });
       });
     });

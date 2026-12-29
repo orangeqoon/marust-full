@@ -46,8 +46,8 @@ function parseKanjiOrDigits(str) {
   return total > 0 ? total : NaN;
 }
 
-// 合言葉「タイトル変えて」「タイトル変更」（音声認識ゆれ・前置ノイズ許容）
-const REGEX_WAKE_TITLE_SPLIT = /(?:配信)?タイトル\s*(?:を|は)?\s*(?:変えて|かえて|替えて|変更)(?:\s*(?:して|ください|お願い(?:します)?))?(?:(?:[。．、,\s：:]+|(?=[「『"]))(.*))?$/;
+// 合言葉「タイトル変えて」「タイトル変更」（音声認識ゆれ・前置ノイズ許容、区切りなしも試行的に許可）
+const REGEX_WAKE_TITLE_SPLIT = /(?:配信)?タイトル\s*(?:を|は)?\s*(?:変えて|かえて|替えて|変更)(?:\s*(?:して|ください|お願い(?:します)?))?(?:(?:[。．、,\s：:]*|(?=[「『"]))(.*))?$/;
 // 合言葉「タイマー」（「タイマー設定」も許容、前置ノイズ許容）
 const REGEX_WAKE_TIMER_SPLIT = /(?:^|[\s、。．,]|.+?)(?:じゃあ|じゃ|えっと|えーと|あの)?[\s、]*タイマー(?:設定)?(?:[。．、,\s：:]+(.*))?$/;
 // 合言葉「カテゴリー変更」「カテゴリ変更」（前置ノイズ許容）
@@ -278,6 +278,7 @@ function createIntentRouter(options) {
     : DEFAULT_AWAITING_TTL_MS;
   const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
   let awaitingTitleUntil = 0;
+  let awaitingTitleRetries = 0;
   let awaitingTimerUntil = 0;
   let awaitingCategoryUntil = 0;
 
@@ -343,9 +344,11 @@ function createIntentRouter(options) {
       awaitingTimerUntil = 0;
       if (wakeTitle.title) {
         awaitingTitleUntil = 0;
+        awaitingTitleRetries = 0;
         return finalizeTitle(wakeTitle.title, 'wake_word', trimmed);
       }
       awaitingTitleUntil = now + awaitingTtlMs;
+      awaitingTitleRetries = 0;
       return {
         intent: 'awaiting_title',
         params: {},
@@ -418,10 +421,19 @@ function createIntentRouter(options) {
       }
       const nextTitle = cleanTitleText(trimmed);
       if (nextTitle && nextTitle.length <= 100) {
-        return finalizeTitle(nextTitle, 'wake_word_followup', trimmed);
+        const res = await finalizeTitle(nextTitle, 'wake_word_followup', trimmed);
+        if (res.matchedBy === 'wake_word_followup+groq_reject' && awaitingTitleRetries < 1) {
+          awaitingTitleRetries += 1;
+          awaitingTitleUntil = now + awaitingTtlMs;
+        } else {
+          awaitingTitleRetries = 0;
+        }
+        return res;
       }
+      awaitingTitleRetries = 0;
     } else if (awaitingTitleUntil > 0 && now > awaitingTitleUntil) {
       awaitingTitleUntil = 0;
+      awaitingTitleRetries = 0;
     }
 
     // 0.6. 直前の「タイマー設定」に続く発話から時間を取得して開始

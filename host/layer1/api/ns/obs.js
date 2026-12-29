@@ -65,6 +65,7 @@ const specs = {
   },
   'obs.diagnose': {
     permission: 'read',
+    windowOnly: true,
     description: 'OBS 側の配信設定と Marust 台帳の競合（Enhanced Broadcasting・二重送信等）を診断する',
     params: {}
   },

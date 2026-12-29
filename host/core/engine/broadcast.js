@@ -105,6 +105,8 @@ function createBroadcast(options) {
   let running = false;
   let stopping = false;
   let stopRequestedForStart = false;
+  let generation = 0;
+  let autoRecoverySuppressed = false;
   let last = null;
 
   function log(level, message) {
@@ -395,6 +397,12 @@ function createBroadcast(options) {
     const slot = slotForSite(view.site);
     if (ctx.mode === 'live') {
       const started = await callEngine(() => bound.impl.start(bound.targetId));
+      if (stopRequestedForStart || (ctx.startGen !== undefined && generation !== ctx.startGen)) {
+        if (typeof bound.impl.stop === 'function') {
+          try { await callEngine(() => bound.impl.stop(bound.targetId)); } catch (_) { /* best effort stop after race */ }
+        }
+        return fail(view.id, 'start', 'stopped');
+      }
       if (!started.ok) return fail(view.id, 'start', started.error || 'failed');
       const live = await waitLive(bound.impl, bound.targetId, bound.engineId);
       if (!live.ok) return fail(view.id, 'confirm', live.error || 'timeout');
@@ -410,6 +418,9 @@ function createBroadcast(options) {
     const row = findDestination(id);
     const first = await attemptDestination(row, Object.assign({ id: id }, ctx));
     if (first.ok) return first;
+    if (stopRequestedForStart || (ctx && ctx.startGen !== undefined && generation !== ctx.startGen)) {
+      return fail(id, 'start', 'stopped');
+    }
     log('info', 'broadcast retry destination=' + id + ' step=' + first.step + ' error=' + first.error);
     return attemptDestination(row, Object.assign({ id: id }, ctx));
   }
@@ -438,6 +449,12 @@ function createBroadcast(options) {
 
   async function start(input) {
     if (stopping) return { ok: false, error: 'stopping', mode: mode(), correlationId: '', items: [] };
+    if (input && input.expectedGeneration !== undefined && input.expectedGeneration !== generation) {
+      return { ok: false, error: 'stale-generation', mode: mode(), correlationId: '', items: [] };
+    }
+    if (input && input.origin === 'auto-recovery' && autoRecoverySuppressed) {
+      return { ok: false, error: 'suppressed-after-stop', mode: mode(), correlationId: '', items: [] };
+    }
     if (running) return { ok: false, error: 'busy', mode: mode(), correlationId: '', items: [] };
     const current = mode();
     if (current === 'legacy') {
@@ -451,6 +468,10 @@ function createBroadcast(options) {
     if (!preflight || typeof preflight.run !== 'function') {
       return { ok: false, error: 'unavailable', mode: current, correlationId: '', items: [] };
     }
+    if (!input || input.origin !== 'auto-recovery') {
+      autoRecoverySuppressed = false;
+    }
+    const startGen = generation;
     running = true;
     const correlationId = newCorrelation();
     try {
@@ -467,6 +488,7 @@ function createBroadcast(options) {
       }
       const ctx = {
         mode: current,
+        startGen: startGen,
         meta: { correlationId: correlationId, dryRun: current !== 'live' }
       };
       const blockedIds = report.blocked;
@@ -482,7 +504,7 @@ function createBroadcast(options) {
       const items = [];
       let startedEmitted = false;
       for (let i = 0; i < parsed.ids.length; i += 1) {
-        if (stopRequestedForStart) {
+        if (stopRequestedForStart || generation !== startGen) {
           for (let j = i; j < parsed.ids.length; j += 1) {
             items.push(fail(parsed.ids[j], 'start', 'stopped'));
           }
@@ -499,6 +521,9 @@ function createBroadcast(options) {
           item = fail(parsed.ids[i], 'start', 'failed');
         }
         items.push(item);
+        if (stopRequestedForStart || generation !== startGen) {
+          continue;
+        }
         if (item.ok && !startedEmitted) {
           startedEmitted = true;
           publish(EVENTS.BROADCAST_STARTED, {
@@ -559,6 +584,10 @@ function createBroadcast(options) {
     }
     const parsed = normalizeIds(input && input.destinationIds);
     if (parsed.error) return { ok: false, error: parsed.error, mode: current, correlationId: '', items: [] };
+    if (!input || input.origin !== 'auto-recovery') {
+      autoRecoverySuppressed = false;
+    }
+    const startGen = generation;
     running = true;
     const correlationId = newCorrelation();
     try {
@@ -592,6 +621,8 @@ function createBroadcast(options) {
 
   async function stopAll(input) {
     stopping = true;
+    generation += 1;
+    autoRecoverySuppressed = true;
     try {
       const current = mode();
       const correlationId = newCorrelation();
@@ -670,12 +701,14 @@ function createBroadcast(options) {
   function status() {
     const current = mode();
     if (!last) {
-      return { ok: true, running: running, stopping: stopping, mode: current, last: null, destinations: enabledDestinations() };
+      return { ok: true, running: running, stopping: stopping, generation: generation, autoRecoverySuppressed: autoRecoverySuppressed, mode: current, last: null, destinations: enabledDestinations() };
     }
     return {
       ok: true,
       running: running,
       stopping: stopping,
+      generation: generation,
+      autoRecoverySuppressed: autoRecoverySuppressed,
       mode: current,
       last: {
         correlationId: last.correlationId,

@@ -21,6 +21,7 @@
       "core/panels.js",
       "core/popout-tab-activation.js",
       "core/popout-resize.js",
+      "core/popout-control-state.js",
       "core/dock.js",
       "view-dock.js",
       "menubar.js",

@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 
 const MAX_FILE_BYTES = 256 * 1024;
-const REAL_SITES = ['youtube', 'twitch', 'kick', 'twitcasting', 'niconico', 'fc2', 'soop', 'kukulu', 'picarto', 'rumble', 'vk'];
+const REAL_SITES = ['youtube', 'twitch', 'kick', 'twitcasting', 'niconico', 'fc2', 'soop', 'kukulu', 'picarto', 'rumble', 'vk', 'whowatch'];
 
 function cleanField(value, maxLen) {
   if (typeof value !== 'string') return '';

@@ -12,7 +12,7 @@
   </section>
   <div id="drop" class="drop" tabindex="0">ここへ画像をドラッグ＆ドロップ<br><small>またはファイルを選択</small></div>
   <label>画像ファイル <input id="file" type="file" accept="image/png,image/jpeg"></label>
-  <fieldset><legend>反映先</legend><label><input class="site-choice" type="checkbox" value="youtube"> YouTube</label><label><input class="site-choice" type="checkbox" value="niconico"> ニコ生</label><label><input class="site-choice" type="checkbox" value="fc2"> FC2</label><label><input class="site-choice" type="checkbox" value="twitcasting"> ツイキャス</label><label><input class="site-choice" type="checkbox" value="vk"> VK</label></fieldset>
+  <fieldset><legend>反映先</legend><label><input class="site-choice" type="checkbox" value="youtube"> YouTube</label><label><input class="site-choice" type="checkbox" value="niconico"> ニコ生</label><label><input class="site-choice" type="checkbox" value="fc2"> FC2</label><label><input class="site-choice" type="checkbox" value="twitcasting"> ツイキャス</label><label><input class="site-choice" type="checkbox" value="vk"> VK</label><label><input class="site-choice" type="checkbox" value="whowatch"> ふわっち</label></fieldset>
   <fieldset id="targets"><legend>サイト別の対象</legend>
     <div class="target-row" data-site-target="youtube">
       <strong>YouTube</strong>
@@ -38,6 +38,11 @@
       <strong>VK</strong>
       <label>対象 <select id="video-vk" data-target-video="vk"><option value="live">現在の配信枠</option><option value="explicit">スロットIDを指定</option></select></label>
       <label id="video-id-vk-row" hidden>スロットID <input id="video-id-vk" data-target-id="vk" type="text" maxlength="120" placeholder="0"></label>
+    </div>
+    <div class="target-row" data-site-target="whowatch">
+      <strong>ふわっち</strong>
+      <label>対象 <select id="video-whowatch" data-target-video="whowatch"><option value="live">現在の配信枠</option><option value="explicit">ライブIDを指定</option></select></label>
+      <label id="video-id-whowatch-row" hidden>ライブID <input id="video-id-whowatch" data-target-id="whowatch" type="text" maxlength="120" placeholder="78735019"></label>
     </div>
   </fieldset>
   <label class="toggle"><input id="immediate" type="checkbox"> 画像を選んだら確認なしで即時反映</label>

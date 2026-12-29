@@ -441,6 +441,65 @@ async function main() {
     }
   });
 
+  await test('running timer survives abrupt restart without destroy and keeps runtime snapshot', async () => {
+    const dir = tempDir();
+    let nowMs = Date.parse('2026-12-25T06:00:00.000Z');
+    let ticks = null;
+    const ctx = {
+      id: 'timer',
+      dataDir: dir,
+      core: {},
+      logger() {},
+      mode: () => 'live',
+      sessions: {
+        view() { return { active: false, title: '', state: 'none', elapsedMs: 0 }; },
+        start() { return { ok: true, session: { id: 'session-abrupt' } }; },
+        end() { return { ok: true }; }
+      },
+      overlay: { publish() { return { ok: true }; } }
+    };
+    const make = () => createTimer({
+      now: () => nowMs,
+      setInterval(fn) { ticks = fn; return 1; },
+      clearInterval() { ticks = null; }
+    });
+    try {
+      const first = make();
+      first.load(ctx);
+      first.actions.setTitle({ title: '最初の題名', category: '雑談' }, ctx);
+      first.actions.start({}, ctx);
+      assert.ok(fs.existsSync(path.join(dir, 'runtime.json')), 'start must persist runtime.json');
+      nowMs += 5000;
+      first.actions.setTitle({ title: '更新後の題名', category: 'ゲーム' }, ctx);
+      nowMs += 10000;
+      // Simulate abrupt exit: do NOT call destroy() or stop().
+      const second = make();
+      second.load(ctx);
+      second.start(ctx);
+      const s2 = second.actions.getState({}, ctx);
+      assert.strictEqual(s2.running, true);
+      assert.strictEqual(s2.elapsedSec, 15);
+      assert.strictEqual(s2.title, '更新後の題名');
+      assert.strictEqual(s2.category, 'ゲーム');
+      assert.ok(fs.existsSync(path.join(dir, 'runtime.json')), 'restore must keep runtime.json');
+      assert.strictEqual(typeof ticks, 'function');
+
+      // Second abrupt exit right after restore must still recover.
+      nowMs += 5000;
+      const third = make();
+      third.load(ctx);
+      third.start(ctx);
+      assert.strictEqual(third.actions.getState({}, ctx).running, true);
+      assert.strictEqual(third.actions.getState({}, ctx).elapsedSec, 20);
+
+      // Explicit reset clears runtime.json.
+      third.actions.reset({}, ctx);
+      assert.ok(!fs.existsSync(path.join(dir, 'runtime.json')), 'reset must clear runtime.json');
+    } finally {
+      rimraf(dir);
+    }
+  });
+
   await test('failed reload snapshot ends the owned session instead of leaving it orphaned', async () => {
     const h = harness();
     try {

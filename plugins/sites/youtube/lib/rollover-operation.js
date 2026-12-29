@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const PHASES = ['creating', 'created', 'prepared', 'stopping', 'stopped', 'completing-old', 'starting', 'verifying', 'done'];
 const safeId = value => typeof value === 'string' && /^[A-Za-z0-9_.:-]{1,200}$/.test(value);
 const positive = value => Number.isSafeInteger(value) && value > 0;
+const nonNegative = value => Number.isSafeInteger(value) && value >= 0;
 
 function identity(value) {
   if (!value || !['destinationId', 'engineId', 'targetId', 'kind'].every(key => safeId(value[key]))) return null;
@@ -16,10 +17,18 @@ function sanitize(value) {
   if (!value || value.schemaVersion !== 1 || !safeId(value.id) || !safeId(value.oldId) || !safeId(value.streamId) ||
       !PHASES.includes(value.phase) || !positive(value.updatedAtMs) || !identity(value.outputIdentity) ||
       (value.phase === 'creating' ? value.newId !== '' : !safeId(value.newId) || value.newId === value.oldId) ||
-      (value.actualStartMs != null && !positive(value.actualStartMs)) || (value.phase === 'done' && !positive(value.actualStartMs))) return null;
+      (value.actualStartMs != null && !positive(value.actualStartMs)) || (value.phase === 'done' && !positive(value.actualStartMs)) ||
+      (value.goLiveAttempts != null && !nonNegative(value.goLiveAttempts)) ||
+      (value.lastGoLiveAtMs != null && !positive(value.lastGoLiveAtMs)) ||
+      (value.lastGoLiveCode != null && !safeId(value.lastGoLiveCode)) ||
+      (value.newLifeCycleStatus != null && !safeId(value.newLifeCycleStatus))) return null;
   const clean = { schemaVersion: 1, id: value.id, oldId: value.oldId, newId: value.newId, streamId: value.streamId,
     outputIdentity: identity(value.outputIdentity), phase: value.phase, updatedAtMs: value.updatedAtMs };
   if (positive(value.actualStartMs)) clean.actualStartMs = value.actualStartMs;
+  if (nonNegative(value.goLiveAttempts) && value.goLiveAttempts > 0) clean.goLiveAttempts = value.goLiveAttempts;
+  if (positive(value.lastGoLiveAtMs)) clean.lastGoLiveAtMs = value.lastGoLiveAtMs;
+  if (safeId(value.lastGoLiveCode)) clean.lastGoLiveCode = value.lastGoLiveCode;
+  if (safeId(value.newLifeCycleStatus)) clean.newLifeCycleStatus = value.newLifeCycleStatus;
   return clean;
 }
 
@@ -155,6 +164,7 @@ function createRolloverOperation({ load, save, actions, now = Date.now, id = ran
         return await finish(observation);
       }
       // A persisted start intent cannot prove that a prior request finished. Observe only.
+      // (Manual liveBroadcasts.transition('live') returns 403 on enableAutoStart:true broadcasts.)
       if (['starting', 'verifying'].includes(state.phase)) {
         if (!observation.outputLive) fail('start-uncertain');
         return await finish(observation);

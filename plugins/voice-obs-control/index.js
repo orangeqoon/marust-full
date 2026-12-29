@@ -122,7 +122,12 @@ function createVoiceObsControl(opts = {}) {
 
   const seenUtteranceIds = new Set();
   const utteranceQueue = [];
-  const lastExecByCmd = new Map();
+  const seenFinalIds = new Set();
+  const finalIdQueue = [];
+  const succeededUtteranceCmds = new Set();
+  const utteranceCmdQueue = [];
+  const lastSuccessByTarget = new Map();
+  const targetQueues = new Map();
 
   function log(level, message) {
     if (ctx && typeof ctx.logger === 'function') {
@@ -313,10 +318,33 @@ function createVoiceObsControl(opts = {}) {
     return { ok: false, error: `unsupported-kind:${cmd.kind}` };
   }
 
-  function checkDedupe(utterance, commandId) {
+  function pushFifo(set, queue, key, limit = 500) {
+    if (!key || set.has(key)) return;
+    set.add(key);
+    queue.push(key);
+    while (queue.length > limit) {
+      set.delete(queue.shift());
+    }
+  }
+
+  function targetKeyOf(cmd) {
+    if (!cmd) return '';
+    if (cmd.kind === 'scene') return 'scene';
+    if (cmd.kind === 'record') return 'record';
+    return `${cmd.kind}:${cmd.target || cmd.id}`;
+  }
+
+  function targetStateOf(cmd) {
+    if (!cmd) return '';
+    return cmd.kind === 'scene' ? cmd.target : cmd.mode || cmd.id;
+  }
+
+  function checkDedupe(utterance, cmd) {
     const uid = utterance.utteranceId ? String(utterance.utteranceId) : '';
-    if (uid && seenUtteranceIds.has(uid)) {
-      return { ok: false, reason: 'duplicate-id' };
+    const isInterim = Boolean(utterance.isInterim);
+
+    if (uid && isInterim && seenFinalIds.has(uid)) {
+      return { ok: false, reason: 'stale-interim' };
     }
     if (settings.maxUtteranceAgeSec > 0 && utterance.receivedAt) {
       const ts = Date.parse(String(utterance.receivedAt));
@@ -324,30 +352,65 @@ function createVoiceObsControl(opts = {}) {
         return { ok: false, reason: 'expired' };
       }
     }
-    if (commandId && settings.dedupeSec > 0) {
-      const prev = lastExecByCmd.get(commandId);
-      if (prev !== undefined && nowFn() - prev.at < settings.dedupeSec * 1000) {
-        if (!utterance.isInterim && prev.isInterim) {
-          return { ok: false, reason: 'after-interim' };
+    if (uid && cmd && succeededUtteranceCmds.has(`${uid}\0${cmd.id}`)) {
+      return { ok: false, reason: isInterim ? 'same-utterance-success' : 'after-interim' };
+    }
+    if (cmd && settings.dedupeSec > 0) {
+      const tKey = targetKeyOf(cmd);
+      const tState = targetStateOf(cmd);
+      const prev = lastSuccessByTarget.get(tKey);
+      if (prev && nowFn() - prev.at < settings.dedupeSec * 1000) {
+        // 発話IDが異なり、かつ操作状態が反転/変化している場合（ON->OFF->ON, 顔面->練習->顔面）は許可
+        const isDistinctStateChange =
+          uid && prev.utteranceId && prev.utteranceId !== uid && prev.state !== tState;
+        const isSameCmdRepeatWithDistinctId =
+          uid && prev.utteranceId && prev.utteranceId !== uid && prev.state === tState;
+        if (!isDistinctStateChange && !isSameCmdRepeatWithDistinctId) {
+          if (prev.commandId === cmd.id) {
+            if (!isInterim && prev.isInterim) {
+              return { ok: false, reason: 'after-interim' };
+            }
+            return { ok: false, reason: 'cooldown' };
+          }
         }
-        return { ok: false, reason: 'cooldown' };
       }
     }
     return { ok: true };
   }
 
-  function rememberDedupe(utterance, commandId) {
+  function rememberDedupe(utterance, cmd) {
     const uid = utterance.utteranceId ? String(utterance.utteranceId) : '';
-    if (uid && !seenUtteranceIds.has(uid)) {
-      seenUtteranceIds.add(uid);
-      utteranceQueue.push(uid);
-      while (utteranceQueue.length > 500) {
-        seenUtteranceIds.delete(utteranceQueue.shift());
+    const isInterim = Boolean(utterance.isInterim);
+    if (uid) {
+      pushFifo(seenUtteranceIds, utteranceQueue, uid, 500);
+      if (!isInterim) {
+        pushFifo(seenFinalIds, finalIdQueue, uid, 500);
+      }
+      if (cmd) {
+        pushFifo(succeededUtteranceCmds, utteranceCmdQueue, `${uid}\0${cmd.id}`, 500);
       }
     }
-    if (commandId) {
-      lastExecByCmd.set(commandId, { at: nowFn(), isInterim: Boolean(utterance.isInterim) });
+    if (cmd) {
+      lastSuccessByTarget.set(targetKeyOf(cmd), {
+        commandId: cmd.id,
+        state: targetStateOf(cmd),
+        at: nowFn(),
+        isInterim,
+        utteranceId: uid,
+      });
     }
+  }
+
+  function enqueueByTarget(targetKey, taskFn) {
+    const prev = targetQueues.get(targetKey) || Promise.resolve();
+    const next = prev.catch(() => {}).then(taskFn);
+    targetQueues.set(targetKey, next);
+    next.finally(() => {
+      if (targetQueues.get(targetKey) === next) {
+        targetQueues.delete(targetKey);
+      }
+    });
+    return next;
   }
 
   async function handleUtterance(payload) {
@@ -357,11 +420,26 @@ function createVoiceObsControl(opts = {}) {
     const text = typeof payload.text === 'string' ? payload.text.trim() : '';
     if (!text) return;
     const isInterim = Boolean(payload.isInterim);
+    const uid = payload.utteranceId ? String(payload.utteranceId) : '';
 
     lastVoiceAt = new Date(nowFn()).toISOString();
     lastVoiceSource = typeof payload.source === 'string' ? payload.source : 'voice-inlet';
 
     reloadCsv(false);
+
+    if (uid && isInterim && seenFinalIds.has(uid)) {
+      pushLog({
+        mode,
+        text,
+        isInterim,
+        utteranceId: uid,
+        source: lastVoiceSource,
+        matched: false,
+        outcome: 'skipped',
+        message: 'final到達後の遅延interimを破棄',
+      });
+      return;
+    }
 
     const hit = findBestMatch(text, commands, {
       headDropEnabled: settings.headDropEnabled,
@@ -372,10 +450,15 @@ function createVoiceObsControl(opts = {}) {
     });
 
     if (!hit) {
+      if (uid && !isInterim) {
+        pushFifo(seenFinalIds, finalIdQueue, uid, 500);
+      }
       if (isInterim) return;
       pushLog({
         mode,
         text,
+        isInterim,
+        utteranceId: uid,
         source: lastVoiceSource,
         matched: false,
         outcome: 'no-match',
@@ -385,36 +468,76 @@ function createVoiceObsControl(opts = {}) {
     }
 
     const cmd = hit.command;
-    const dedupe = checkDedupe(payload, cmd.id);
-    if (!dedupe.ok) {
-      const skipMsg =
-        dedupe.reason === 'after-interim'
-          ? 'interim先行実行済みのためfinalを抑止'
-          : `重複・期限切れ (${dedupe.reason})`;
+    const tKey = targetKeyOf(cmd);
+
+    return enqueueByTarget(tKey, async () => {
+      const dedupe = checkDedupe(payload, cmd);
+      if (!dedupe.ok) {
+        const skipMsg =
+          dedupe.reason === 'after-interim'
+            ? 'interim先行実行済みのためfinalを抑止'
+            : dedupe.reason === 'same-utterance-success'
+              ? '同一発話IDで実行済みのため抑止'
+              : dedupe.reason === 'stale-interim'
+                ? 'final到達後の遅延interimを破棄'
+                : `重複・期限切れ (${dedupe.reason})`;
+        pushLog({
+          mode,
+          text,
+          isInterim,
+          utteranceId: uid,
+          source: lastVoiceSource,
+          matched: true,
+          commandId: cmd.id,
+          kind: cmd.kind,
+          target: cmd.target,
+          matchedBy: hit.matchedBy,
+          outcome: 'skipped',
+          message: skipMsg,
+        });
+        return;
+      }
+
+      lastMatchAt = new Date(nowFn()).toISOString();
+
+      if (mode !== 'live') {
+        rememberDedupe(payload, cmd);
+        pushLog({
+          mode,
+          text,
+          isInterim,
+          utteranceId: uid,
+          source: lastVoiceSource,
+          matched: true,
+          commandId: cmd.id,
+          kind: cmd.kind,
+          target: cmd.target,
+          phrase: hit.phrase,
+          matchedBy: hit.matchedBy,
+          outcome: 'shadow',
+          message: `[shadow] 実行予定: ${cmd.id}`,
+        });
+        return;
+      }
+
+      let res;
+      try {
+        res = await executeCommand(cmd);
+      } catch (err) {
+        res = { ok: false, error: (err && err.message) || 'execute-exception' };
+      }
+      if (res && res.ok) {
+        rememberDedupe(payload, cmd);
+        lastExecutionAt = new Date(nowFn()).toISOString();
+      } else if (uid && !isInterim) {
+        // 失敗時は成功済み登録しない（再試行可能にする）が、遅延 interim は抑止する
+        pushFifo(seenFinalIds, finalIdQueue, uid, 500);
+      }
       pushLog({
         mode,
         text,
         isInterim,
-        source: lastVoiceSource,
-        matched: true,
-        commandId: cmd.id,
-        kind: cmd.kind,
-        target: cmd.target,
-        matchedBy: hit.matchedBy,
-        outcome: 'skipped',
-        message: skipMsg,
-      });
-      return;
-    }
-
-    rememberDedupe(payload, cmd.id);
-    lastMatchAt = new Date(nowFn()).toISOString();
-
-    if (mode !== 'live') {
-      pushLog({
-        mode,
-        text,
-        isInterim,
+        utteranceId: uid,
         source: lastVoiceSource,
         matched: true,
         commandId: cmd.id,
@@ -422,31 +545,12 @@ function createVoiceObsControl(opts = {}) {
         target: cmd.target,
         phrase: hit.phrase,
         matchedBy: hit.matchedBy,
-        outcome: 'shadow',
-        message: `[shadow] 実行予定: ${cmd.id}`,
+        outcome: res && res.ok ? 'executed' : 'failed',
+        message:
+          res && res.ok
+            ? `実行完了${isInterim ? ' (interim先行)' : ''}: ${cmd.id}`
+            : `実行失敗: ${(res && res.error) || 'unknown'}`,
       });
-      return;
-    }
-
-    const res = await executeCommand(cmd);
-    if (res.ok) {
-      lastExecutionAt = new Date(nowFn()).toISOString();
-    }
-    pushLog({
-      mode,
-      text,
-      isInterim,
-      source: lastVoiceSource,
-      matched: true,
-      commandId: cmd.id,
-      kind: cmd.kind,
-      target: cmd.target,
-      phrase: hit.phrase,
-      matchedBy: hit.matchedBy,
-      outcome: res.ok ? 'executed' : 'failed',
-      message: res.ok
-        ? `実行完了${isInterim ? ' (interim先行)' : ''}: ${cmd.id}`
-        : `実行失敗: ${res.error || 'unknown'}`,
     });
   }
 

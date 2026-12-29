@@ -326,10 +326,17 @@ function mountDock() {
             if (state && state.ok) paint(state[action] === true);
           }).catch(function () {});
         }
+        function rememberState(owner, bridge) {
+          if (!popoutControlState || !owner || !bridge || typeof bridge.toggle !== 'function') return;
+          Promise.resolve(bridge.toggle('state')).then(function (state) {
+            if (state && state.ok) popoutControlState.remember(owner, state);
+          }).catch(function () {});
+        }
         paint(false);
         btn.addEventListener('mouseenter', sync);
         btn.addEventListener('focus', sync);
         btn.addEventListener('click', function () {
+          var owner = btn.ownerDocument && btn.ownerDocument.defaultView;
           var bridge = getBridge();
           if (!bridge || typeof bridge.toggle !== 'function') {
             btn.title = label + '：使用できません。丸ストの再起動が必要な場合があります。';
@@ -338,10 +345,19 @@ function mountDock() {
           }
           btn.disabled = true;
           Promise.resolve(bridge.toggle(action)).then(function (result) {
-            if (result && result.ok) paint(result.enabled === true);
-            else if (typeof window.alert === 'function') window.alert(label + 'を切り替えられませんでした。');
+            if (result && result.ok) {
+              paint(result.enabled === true);
+              rememberState(owner, bridge);
+            } else if (typeof window.alert === 'function') window.alert(label + 'を切り替えられませんでした。');
           }).catch(function () { if (typeof window.alert === 'function') window.alert(label + 'を切り替えられませんでした。'); }).finally(function () { btn.disabled = false; });
         });
+        if (typeof queueMicrotask === 'function') {
+          queueMicrotask(function () {
+            var owner = btn.ownerDocument && btn.ownerDocument.defaultView;
+            var ready = popoutControlState && owner ? popoutControlState.ready(owner) : null;
+            Promise.resolve(ready).then(sync);
+          });
+        }
         el.appendChild(btn);
       }
       addPopoutToggle('📌', '常に手前に表示', 'pin');
@@ -384,8 +400,20 @@ function mountDock() {
   pluginHost = createPluginHost({ api: hubApi(), dockview: dockApi, decorate: decoratePluginPanel, toast: PLUGIN_HOST_UI.toast, confirm: PLUGIN_HOST_UI.confirm, confirmFanout: PLUGIN_HOST_UI.confirmFanout, parentAction: PLUGIN_HOST_UI.parentAction });
   // 本体と分離窓でテーマの色・文字の設定を共有する。
   var marustPopoutWindows = [];
+  var popoutControlState = typeof createPopoutControlState === 'function' ? createPopoutControlState(window.localStorage) : null;
   var popupTabActivation = typeof createPopoutTabActivation === 'function' ? createPopoutTabActivation({ dockview: dockApi }) : null;
   var popupTabBindings = new Map();
+  function popoutControlKey(event) {
+    try {
+      var group = (event && event.group) || (event && event.id && typeof dockApi.getGroup === 'function' ? dockApi.getGroup(event.id) : null);
+      var panels = group && Array.isArray(group.panels) ? group.panels : null;
+      if (panels && panels.length > 0) {
+        var ids = panels.map(function (p) { return p && p.id; }).filter(Boolean).sort();
+        if (ids.length > 0) return ids.join('|');
+      }
+    } catch (_) { /* fall back to group id */ }
+    return event && event.id ? String(event.id) : '';
+  }
   function syncPopoutTheme(target) {
     try {
       target.document.documentElement.style.cssText = document.documentElement.style.cssText;
@@ -409,6 +437,18 @@ function mountDock() {
     dockApi.onDidAddPopoutGroup(function (event) {
       if (event && event.window) {
         if (event.id) popoutMessageWindows[event.id] = event.window;
+        var controlKey = popoutControlKey(event);
+        if (popoutControlState && controlKey) {
+          popoutControlState.attach(event.window, controlKey);
+          Promise.resolve(popoutControlState.ready(event.window)).then(function () {
+            try {
+              var doc = event.window.document;
+              if (!doc || event.window.closed) return;
+              var buttons = doc.querySelectorAll('.dock-popout-only');
+              for (var i = 0; i < buttons.length; i += 1) buttons[i].dispatchEvent(new Event('focus'));
+            } catch (_) { /* closed window */ }
+          });
+        }
         window.marustAttachPopout(event.window);
         popoutResize.attach(event.window);
       }

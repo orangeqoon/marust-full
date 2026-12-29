@@ -228,7 +228,7 @@ function initSiteAdd() {
       existingBox.hidden = true;
     });
   }
-  function paintSite() {
+  function paintSite(preserveInputs) {
     var site = currentSite();
     while (linksEl.firstChild) linksEl.removeChild(linksEl.firstChild);
     notesEl.textContent = '';
@@ -264,7 +264,7 @@ function initSiteAdd() {
     manual.value = 'manual';
     manual.textContent = STR.addSiteManualUrl;
     ingestSel.appendChild(manual);
-    paintIngest();
+    paintIngest(preserveInputs);
     if (!site.custom) { var g = linkNode(STR.addSiteKeyGuide, STR.streamKeyGuidePath + '#' + encodeURIComponent(site.id)); linksEl.appendChild(g); }
     if (site.keyHelpUrl) { linksEl.appendChild(linkNode(STR.addSiteKeyHelp, site.keyHelpUrl)); linksEl.appendChild(document.createTextNode('  ')); }
     var notes = [];
@@ -275,12 +275,14 @@ function initSiteAdd() {
     if (site.tosUrl) tosEl.appendChild(linkNode(STR.addSiteTosLink, site.tosUrl));
     renderExisting();
   }
-  function paintIngest() {
+  function paintIngest(preserveServer) {
     var site = currentSite();
     if (!site) return;
     var row = ingestSel.value !== 'manual' ? (site.ingest || [])[Number(ingestSel.value)] : null;
-    if (row && row.url) serverEl.value = row.url;
-    else if (row || ingestSel.value === 'manual') serverEl.value = '';
+    if (!preserveServer || !serverEl.value.trim()) {
+      if (row && row.url) serverEl.value = row.url;
+      else if (row || ingestSel.value === 'manual') serverEl.value = '';
+    }
     var old = linksEl.querySelector('[data-ingest-link]');
     if (old) old.parentNode.removeChild(old);
     if (row && row.helpUrl) {
@@ -331,7 +333,7 @@ function initSiteAdd() {
     custom.textContent = STR.addSiteCustom;
     siteSel.appendChild(custom);
     if (keep) siteSel.value = keep;
-    paintSite();
+    paintSite(true);
   }
   function load() {
     call('hub.getState').then(function (state) {
@@ -360,8 +362,8 @@ function initSiteAdd() {
       if (warn) warn.textContent = res && res.ok === true && res.control === false ? STR.addSiteNeedControl : '';
     }).catch(function () {});
   }
-  siteSel.addEventListener('change', paintSite);
-  ingestSel.addEventListener('change', paintIngest);
+  siteSel.addEventListener('change', function () { paintSite(false); });
+  ingestSel.addEventListener('change', function () { paintIngest(false); });
   expEl.addEventListener('change', function () {
     call('ui.setSettings', { showExperimental: expEl.checked }).then(load).catch(function () {});
   });
@@ -444,7 +446,13 @@ function initSiteAdd() {
             });
           }
           if (site.custom) {
-            return enableAndFinish(STR.addSiteCustomDone);
+            var isWhowatchUrl = /whowatch/i.test(server || '');
+            var customEncStep = isWhowatchUrl
+              ? call('plugin.site-whowatch.resetEncoderPolicy', {}).catch(function () { return null; })
+              : Promise.resolve(null);
+            return customEncStep.then(function () {
+              return enableAndFinish(isWhowatchUrl ? '（ふわっちURL検出: 初期エンコード 720p20 / 1800kbps / B=0 / AAC192 を適用）' : STR.addSiteCustomDone);
+            });
           }
           return call('engine.link', {
             destinationId: site.id + '-' + target.id,
@@ -456,8 +464,13 @@ function initSiteAdd() {
               say(STR.addSiteErr(linked.error));
               return null;
             }
-            return enableAndFinish('').then(function () {
-              return askAutoSlot(site);
+            var encStep = site.id === 'whowatch'
+              ? call('plugin.site-whowatch.resetEncoderPolicy', {}).catch(function () { return null; })
+              : Promise.resolve(null);
+            return encStep.then(function () {
+              return enableAndFinish(site.id === 'whowatch' ? '（初期エンコード 720p20 / 1800kbps / B=0 / AAC192 を適用）' : '').then(function () {
+                return askAutoSlot(site);
+              });
             });
           });
         });
@@ -503,7 +516,13 @@ function initSiteAdd() {
     }).then(function (res) { say(res && res.ok === false ? STR.addSiteErr(res.error) : STR.addSiteDone); }).catch(function () { say(STR.addSiteErr('failed')); });
   });
   load();
-  setInterval(function () { if (root.offsetParent && !panelDocument(root).hidden) load(); }, 30000);
+  setInterval(function () {
+    if (!root.offsetParent || panelDocument(root).hidden) return;
+    var active = panelDocument(root).activeElement;
+    if (active && (active === serverEl || active === keyEl || active === nameEl)) return;
+    if (serverEl.value.trim() || keyEl.value.trim() || (nameEl && nameEl.value.trim())) return;
+    load();
+  }, 30000);
 }
 
 if (typeof module === 'object' && module.exports) {

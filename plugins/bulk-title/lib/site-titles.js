@@ -13,7 +13,7 @@ const path = require('path');
 
 const KNOWN_SITES = Object.freeze([
   'youtube', 'twitch', 'kick', 'twitcasting', 'niconico',
-  'fc2', 'soop', 'kukulu', 'picarto', 'rumble', 'vk'
+  'fc2', 'soop', 'kukulu', 'picarto', 'rumble', 'vk', 'whowatch'
 ]);
 
 const LANG_MODES = Object.freeze([

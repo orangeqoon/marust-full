@@ -1,6 +1,6 @@
 'use strict';
 (function () {
-  var SITES = ['youtube', 'niconico', 'fc2', 'twitcasting', 'vk'];
+  var SITES = ['youtube', 'niconico', 'fc2', 'twitcasting', 'vk', 'whowatch'];
   var CHUNK_BYTES = 192 * 1024;
   var MAX_CHUNK_BASE64 = 256 * 1024;
   var fileInput = document.getElementById('file');

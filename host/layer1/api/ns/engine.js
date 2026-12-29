@@ -91,6 +91,20 @@ const specs = {
     permission: 'read',
     description: '使う予定の配信先ごとのビットレート（kbps）を返す。配信中は OBS の実測、そうでなければ OBS の設定の値。読めなければ null。キー・URL は返さない。読むだけ',
     params: {}
+  },
+  'engine.getEncoderConfig': {
+    permission: 'read',
+    description: '指定ターゲットの個別映像・音声エンコーダ設定を返す（非秘密）',
+    params: { id: idRule }
+  },
+  'engine.setEncoderConfig': {
+    permission: 'write',
+    description: '停止中ターゲットの個別映像・音声エンコーダ設定を更新する（送信中は拒否）',
+    params: {
+      id: idRule,
+      video: { type: 'object', required: false, nullable: true },
+      audio: { type: 'object', required: false, nullable: true }
+    }
   }
 };
 
@@ -202,6 +216,24 @@ function runs(S) {
       } catch (_) {
         return { ok: false, error: 'not-connected' };
       }
+    },
+    'engine.getEncoderConfig': async function (params) {
+      const eng = engine();
+      if (!eng || typeof eng.getEncoderConfig !== 'function') return { ok: false, error: 'unavailable' };
+      return eng.getEncoderConfig(params.id);
+    },
+    'engine.setEncoderConfig': async function (params) {
+      const eng = engine();
+      if (!eng || typeof eng.setEncoderConfig !== 'function') return { ok: false, error: 'unavailable' };
+      const rows = typeof eng.listTargets === 'function' ? eng.listTargets() : null;
+      const row = Array.isArray(rows) ? rows.find((r) => r && String(r.id) === String(params.id)) : null;
+      if (row && !row.main && (row.state === 'live' || row.state === 'connecting' || row.state === 'reconnecting')) {
+        return { ok: false, error: 'streaming' };
+      }
+      const spec = {};
+      if (Object.prototype.hasOwnProperty.call(params, 'video')) spec.video = params.video;
+      if (Object.prototype.hasOwnProperty.call(params, 'audio')) spec.audio = params.audio;
+      return eng.setEncoderConfig(params.id, spec);
     }
   };
 }
